@@ -1,0 +1,67 @@
+# Dummy Module Windows - Windows-specific tasks
+# Módulo dummy que ejecuta tareas específicas de Windows
+
+variables:
+  DUMMY_WINDOWS_ENABLED: "true"
+  WINDOWS_VERSION: "server-2019"
+
+# Configuración para runners Windows
+.windows_runner:
+  tags:
+    - windows-op-rl
+
+.dummy_windows_template:
+  extends: .windows_runner
+  stage: build
+  image: mcr.microsoft.com/windows/servercore:ltsc2019
+  before_script:
+    - |
+      function dummy_windows_check() {
+        echo "🪟 Dummy Windows: Windows-specific tasks started"
+        echo "🖥️  Windows version: $WINDOWS_VERSION"
+        
+        # Comandos específicos de Windows
+        echo "🔍 Checking Windows environment..."
+        powershell -Command "Get-ComputerInfo"
+        
+        echo "📁 Checking Windows paths..."
+        powershell -Command "Get-ChildItem C:\"
+        
+        echo "🔧 Checking Windows services..."
+        powershell -Command "Get-Service | Where-Object {$_.Status -eq 'Running'} | Select-Object -First 5"
+        
+        echo "🪟 Dummy Windows tasks completed"
+        return 0
+      }
+      
+      function check_windows_features() {
+        echo "🌟 Checking Windows features..."
+        powershell -Command "Get-WindowsFeature | Where-Object {$_.Installed -eq $true} | Select-Object -First 10"
+        echo "✅ Windows features check completed"
+        return 0
+      }
+  script:
+    - dummy_windows_check
+    - check_windows_features
+  rules:
+    - if: $DUMMY_WINDOWS_ENABLED == "true"
+  timeout: 15m
+
+dummy_windows_validation:
+  extends: .dummy_windows_template
+  variables:
+    TASK_TYPE: "windows-specific"
+
+# Ejemplo de compilación para Windows
+dummy_windows_build:
+  extends: .dummy_windows_template
+  stage: build
+  script:
+    - |
+      echo "🔨 Building Windows application..."
+      powershell -Command "Write-Host 'Building for Windows platform...'"
+      powershell -Command "Write-Host 'MSBuild version:'"
+      powershell -Command "Get-Command msbuild -ErrorAction SilentlyContinue"
+      echo "✅ Windows build completed"
+  variables:
+    BUILD_PLATFORM: "windows"

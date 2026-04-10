@@ -1,0 +1,43 @@
+# ============================================================
+# DOCKER IMAGE SECURITY SCAN PIPELINE TEMPLATE
+# Hidden job template for shared library usage
+# Genérico para cualquier imagen
+# ============================================================
+
+.docker-scan-trivy:
+  stage: push
+  image: aquasec/trivy:latest
+  tags:
+    - ubuntu-ci-runner-jsg
+  script:
+    - echo "🔍 Running security scan with Trivy..."
+    - echo "📋 Scanning backend image..."
+    - trivy image --format json --output backend-scan.json "${DOCKER_IMAGE_BACKEND}:${VERSION_SHORT}" || echo "⚠️ Backend scan completed with issues"
+    - echo "📋 Scanning frontend image..."
+    - trivy image --format json --output frontend-scan.json "${DOCKER_IMAGE_FRONTEND}:${VERSION_SHORT}" || echo "⚠️ Frontend scan completed with issues"
+    - echo "📊 Generating security summary..."
+    - |
+      cat > security-summary.json << EOF
+      {
+        "scan_date": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+        "version": "$VERSION_SHORT",
+        "images": {
+          "backend": {
+            "image": "${DOCKER_IMAGE_BACKEND}:${VERSION_SHORT}",
+            "scan_file": "backend-scan.json"
+          },
+          "frontend": {
+            "image": "${DOCKER_IMAGE_FRONTEND}:${VERSION_SHORT}",
+            "scan_file": "frontend-scan.json"
+          }
+        }
+      }
+      EOF
+  artifacts:
+    when: always
+    paths:
+      - backend-scan.json
+      - frontend-scan.json
+      - security-summary.json
+    expire_in: 7 days
+  allow_failure: true

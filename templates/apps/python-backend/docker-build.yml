@@ -1,0 +1,32 @@
+# ============================================================
+# PYTHON BACKEND DOCKER BUILD PIPELINE TEMPLATE
+# Hidden job template for shared library usage
+# Dockerfile.backend
+# ============================================================
+
+.python-backend-docker-build:
+  stage: build
+  tags:
+    - windows-op-rl  # Runner Windows para Docker
+  script:
+    - echo "🔧 Building Backend Docker Image..."
+    - echo "📋 Backend Build Info:"
+    - echo "Version ==> $VERSION_SHORT"
+    - echo "Source ==> backend/"
+
+    # Build Backend Image
+    - cd backend
+    - docker build -t "rl-dashboard-backend:$VERSION" .
+    - docker build -t "rl-dashboard-backend:$VERSION_SHORT" .
+    - cd ..
+
+    # Tag for registry
+    - docker tag "rl-dashboard-backend:$VERSION" "${DOCKER_IMAGE_BACKEND}:$VERSION"
+    - docker tag "rl-dashboard-backend:$VERSION_SHORT" "${DOCKER_IMAGE_BACKEND}:$VERSION_SHORT"
+
+    - echo "✅ Backend image built successfully"
+    - docker images | findstr rl-dashboard-backend
+  artifacts:
+    paths:
+      - backend/
+    expire_in: 7 days

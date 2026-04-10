@@ -1,0 +1,57 @@
+# Dummy Module 2 - Security Check
+# Módulo dummy que simula validaciones de seguridad
+
+variables:
+  DUMMY2_ENABLED: "true"
+  SECURITY_LEVEL: "medium"
+
+# Configuración para runners Linux
+.linux_runner:
+  tags:
+    - ubuntu-ci-runner-jsg
+
+.dummy2_template:
+  extends: .linux_runner
+  stage: security
+  image: alpine:latest
+  before_script:
+    - |
+      function dummy2_security_scan() {
+        echo "🔒 Dummy2: Security scan started"
+        echo "🛡️  Security level: $SECURITY_LEVEL"
+
+        # Simulación de escaneo de seguridad
+        echo "🔍 Scanning for secrets..."
+        sleep 1
+        echo "✅ No secrets found"
+
+        echo "🔍 Checking dependencies..."
+        sleep 1
+        echo "✅ Dependencies are secure"
+
+        echo "🔍 Validating permissions..."
+        sleep 1
+        echo "✅ File permissions are correct"
+
+        echo "🔒 Dummy2 security scan completed"
+        return 0
+      }
+
+      function check_vulnerabilities() {
+        echo "🚨 Checking for vulnerabilities..."
+        echo "📊 Scanning $(find . -type f | wc -l) files"
+        sleep 2
+        echo "✅ No vulnerabilities detected"
+        return 0
+      }
+  script:
+    - dummy2_security_scan
+    - check_vulnerabilities
+  rules:
+    - if: $DUMMY2_ENABLED == "true"
+  timeout: 10m
+
+dummy2_security_validation:
+  extends: .dummy2_template
+  variables:
+    SCAN_TYPE: "full"

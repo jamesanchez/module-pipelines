@@ -1,0 +1,20 @@
+version: "3.8"
+
+services:
+  backend:
+    image: ${DOCKER_IMAGE_BACKEND}:${VERSION_SHORT}
+    container_name: rl-dashboard-backend
+    ports:
+      - "8000:8000"
+    environment:
+      - NODE_ENV=production
+    restart: unless-stopped
+
+  frontend:
+    image: ${DOCKER_IMAGE_FRONTEND}:${VERSION_SHORT}
+    container_name: rl-dashboard-frontend
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    restart: unless-stopped

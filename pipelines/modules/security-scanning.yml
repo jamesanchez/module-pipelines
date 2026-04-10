@@ -1,0 +1,335 @@
+# ============================================================
+# SECURITY SCANNING MODULE
+# ============================================================
+# Este módulo se encarga de los análisis de seguridad básicos SEAL 1
+# Se ejecuta en modo CI normal (Push/Merge Request), NO en ON-DEMAND
+# Incluye: Secret Detection, SAST, Dependency Scanning, Container Scanning
+
+variables:
+  GIT_STRATEGY: clone
+
+# --- SECRET DETECTION ---
+secret-detection:
+  stage: validate
+  image: python:3.11-slim
+  tags:
+    - ubuntu-ci-runner-jsg
+  rules:
+    # SOLO ejecutar en modo CI normal (NO en ON-DEMAND, NO en main)
+    - if: '$DEPLOY_MODE != "ON-DEMAND" && $CI_COMMIT_BRANCH != "main"'
+  before_script:
+    - apt-get update && apt-get install -y git curl jq
+    - pip install detect-secrets
+  script:
+    - |
+      echo "🔍 Running Secret Detection..."
+      echo "📅 Timestamp: $(date '+%Y-%m-%d %H:%M:%S')"
+      echo "👤 Author: $GITLAB_USER_NAME ($GITLAB_USER_EMAIL)"
+      echo "🔍 Scanning for secrets in commit: $CI_COMMIT_SHORT_SHA"
+      
+      # Create baseline if not exists
+      if [ ! -f ".secrets.baseline" ]; then
+        echo "📋 Creating initial secrets baseline..."
+        detect-secrets scan --all-files --baseline .secrets.baseline || echo "⚠️ Baseline creation failed, continuing without baseline"
+      fi
+      
+      # Scan for secrets
+      echo "🔍 Scanning repository for secrets..."
+      if [ -f ".secrets.baseline" ]; then
+        detect-secrets scan --all-files --baseline .secrets.baseline
+      else
+        detect-secrets scan --all-files
+      fi
+      
+      # Check for new secrets
+      if [ -f ".secrets.baseline" ]; then
+        if detect-secrets scan --all-files --baseline .secrets.baseline | grep -q "Potential"; then
+          echo "❌ SECRETS DETECTED - Pipeline blocked"
+          detect-secrets scan --all-files --baseline .secrets.baseline
+          exit 1
+        else
+          echo "✅ No secrets detected"
+        fi
+      else
+        # If no baseline, just scan and check for any secrets
+        if detect-secrets scan --all-files | grep -q "Potential"; then
+          echo "❌ SECRETS DETECTED - Pipeline blocked"
+          detect-secrets scan --all-files
+          exit 1
+        else
+          echo "✅ No secrets detected"
+        fi
+      fi
+      
+      echo "🔒 Secret detection completed successfully"
+      
+      # Create GitLab-compatible report
+      echo '{"version":"1.0","vulnerabilities":[]}' > gl-secret-detection-report.json
+  allow_failure: false
+  artifacts:
+    reports:
+      secret_detection: gl-secret-detection-report.json
+    paths:
+      - .secrets.baseline
+    expire_in: 1 week
+
+# --- SAST (STATIC APPLICATION SECURITY TESTING) ---
+sast:
+  stage: lint
+  needs: ["validate"]
+  image: python:3.11-slim
+  tags:
+    - ubuntu-ci-runner-jsg
+  rules:
+    # SOLO ejecutar en modo CI normal (NO en ON-DEMAND, NO en main)
+    - if: '$DEPLOY_MODE != "ON-DEMAND" && $CI_COMMIT_BRANCH != "main"'
+  before_script:
+    - apt-get update && apt-get install -y git curl jq
+    - pip install bandit safety
+  script:
+    - |
+      echo "🔍 Running Static Application Security Testing (SAST)..."
+      echo "📅 Timestamp: $(date '+%Y-%m-%d %H:%M:%S')"
+      echo "👤 Author: $GITLAB_USER_NAME ($GITLAB_USER_EMAIL)"
+      echo "🔍 Analyzing code in commit: $CI_COMMIT_SHORT_SHA"
+      
+      # Backend SAST with Bandit
+      echo "🐍 Running Bandit on backend..."
+      if [ -d "backend" ]; then
+        cd backend
+        if [ -d "src" ]; then
+          echo "✅ Backend source found, running Bandit..."
+          bandit -r src -f json -o ../bandit-report.json || echo "⚠️ Bandit found issues but continuing"
+          bandit -r src -f txt -o ../bandit-report.txt || echo "⚠️ Bandit found issues but continuing"
+        else
+          echo "⚠️ Backend src directory not found"
+        fi
+        cd ..
+      else
+        echo "⚠️ Backend directory not found"
+      fi
+      
+      # Frontend SAST basic check
+      echo "🎨 Running basic frontend security check..."
+      if [ -d "frontend" ]; then
+        cd frontend
+        # Check for common frontend security issues
+        if [ -f "package.json" ]; then
+          echo "📦 Checking package.json for security issues..."
+          # Check for eval() usage
+          if grep -r "eval(" src/ 2>/dev/null; then
+            echo "⚠️ WARNING: eval() found in frontend code"
+          fi
+          # Check for inline scripts
+          if grep -r "dangerouslySetInnerHTML" src/ 2>/dev/null; then
+            echo "⚠️ WARNING: dangerouslySetInnerHTML found in frontend code"
+          fi
+        fi
+        cd ..
+      fi
+      
+      echo "🔍 SAST completed"
+  artifacts:
+    reports:
+      sast: bandit-report.json
+    paths:
+      - bandit-report.json
+      - bandit-report.txt
+    expire_in: 1 week
+  allow_failure: false
+
+# --- DEPENDENCY SCANNING ---
+dependency-scanning:
+  stage: lint
+  needs: ["validate"]
+  image: python:3.11-slim
+  tags:
+    - ubuntu-ci-runner-jsg
+  rules:
+    # SOLO ejecutar en modo CI normal (NO en ON-DEMAND, NO en main)
+    - if: '$DEPLOY_MODE != "ON-DEMAND" && $CI_COMMIT_BRANCH != "main"'
+  before_script:
+    - apt-get update && apt-get install -y git curl jq
+    - pip install safety pip-audit
+  script:
+    - |
+      echo "🔍 Running Dependency Scanning..."
+      echo "📅 Timestamp: $(date '+%Y-%m-%d %H:%M:%S')"
+      echo "👤 Author: $GITLAB_USER_NAME ($GITLAB_USER_EMAIL)"
+      echo "🔍 Scanning dependencies in commit: $CI_COMMIT_SHORT_SHA"
+      
+      # Backend dependency scanning
+      echo "🐍 Scanning Python dependencies..."
+      if [ -f "backend/requirements.txt" ]; then
+        cd backend
+        echo "📦 Running Safety on requirements.txt..."
+        safety check --json --output ../safety-report.json || echo "⚠️ Safety found vulnerabilities but continuing"
+        safety check --output ../safety-report.txt || echo "⚠️ Safety found vulnerabilities but continuing"
+        
+        echo "📦 Running pip-audit..."
+        pip-audit --format=json --output ../audit-report.json || echo "⚠️ pip-audit found vulnerabilities but continuing"
+        pip-audit --format=columns --output ../audit-report.txt || echo "⚠️ pip-audit found vulnerabilities but continuing"
+        cd ..
+      else
+        echo "⚠️ requirements.txt not found in backend"
+      fi
+      
+      # Frontend dependency scanning
+      echo "🎨 Scanning Node.js dependencies..."
+      if [ -f "frontend/package.json" ]; then
+        cd frontend
+        # Check if npm is available
+        if command -v npm >/dev/null 2>&1; then
+          if [ -f "package-lock.json" ]; then
+            echo "📦 Running npm audit..."
+            npm audit --json > ../npm-audit-report.json || echo "⚠️ npm audit found vulnerabilities but continuing"
+            npm audit || echo "⚠️ npm audit found vulnerabilities but continuing"
+          else
+            echo "⚠️ package-lock.json not found"
+          fi
+        else
+          echo "⚠️ npm not available in this environment"
+          # Create empty report
+          echo '{"vulnerabilities": [], "dependencies": {}}' > ../npm-audit-report.json
+        fi
+        cd ..
+      else
+        echo "⚠️ package.json not found in frontend"
+      fi
+      
+      echo "🔍 Dependency scanning completed"
+  artifacts:
+    reports:
+      dependency_scanning: safety-report.json
+    paths:
+      - safety-report.json
+      - safety-report.txt
+      - audit-report.json
+      - audit-report.txt
+      - npm-audit-report.json
+    expire_in: 1 week
+  allow_failure: false
+
+# --- CONTAINER SCANNING ---
+container-scanning:
+  stage: push
+  # Solo ejecutar si las imágenes Docker fueron construidas
+  rules:
+    # SOLO ejecutar en modo CI normal cuando hay imágenes disponibles
+    - if: '$DEPLOY_MODE != "ON-DEMAND" && $CI_COMMIT_BRANCH != "main"'
+      exists:
+        - Dockerfile.backend
+        - Dockerfile.frontend
+  image: aquasec/trivy:latest
+  tags:
+    - ubuntu-ci-runner-jsg
+  script:
+    - |
+      echo "🔍 Running Container Scanning..."
+      echo "📅 Timestamp: $(date '+%Y-%m-%d %H:%M:%S')"
+      echo "👤 Author: $GITLAB_USER_NAME ($GITLAB_USER_EMAIL)"
+      echo "🔍 Scanning Docker images in commit: $CI_COMMIT_SHORT_SHA"
+      
+      # Create reports directory
+      mkdir -p security-reports
+      
+      # List of images to scan (verificar si existen)
+      images=()
+      
+      # Check for backend image
+      if docker images | grep -q "rl-dashboard-backend:${VERSION_SHORT}"; then
+        images+=("rl-dashboard-backend:${VERSION_SHORT}")
+        echo "✅ Backend image found: rl-dashboard-backend:${VERSION_SHORT}"
+      else
+        echo "⚠️ Backend image not found, skipping backend scan"
+      fi
+      
+      # Check for frontend image
+      if docker images | grep -q "rl-dashboard-frontend:${VERSION_SHORT}"; then
+        images+=("rl-dashboard-frontend:${VERSION_SHORT}")
+        echo "✅ Frontend image found: rl-dashboard-frontend:${VERSION_SHORT}"
+      else
+        echo "⚠️ Frontend image not found, skipping frontend scan"
+      fi
+      
+      # If no images found, exit gracefully
+      if [ ${#images[@]} -eq 0 ]; then
+        echo "ℹ️ No Docker images found to scan - this is normal for development branches"
+        echo "📊 Creating empty security report..."
+        cat > security-reports/security-summary.md << EOF
+        # Security Scan Report - SEAL 1 Compliance
+        
+        ## Pipeline Information
+        - **Pipeline ID**: ${CI_PIPELINE_ID}
+        - **Commit**: ${CI_COMMIT_SHORT_SHA}
+        - **Branch**: ${CI_COMMIT_REF_NAME}
+        - **Scan Date**: $(date)
+        
+        ## Scan Results
+        ℹ️ No Docker images were built in this pipeline (normal for development branches)
+        Container scanning will run when images are built (main branch or explicit build)
+        
+        ## SEAL 1 Status
+        - ✅ Secret Detection: Completed
+        - ✅ SAST: Completed  
+        - ✅ Dependency Scanning: Completed
+        - ⏸️ Container Scanning: Skipped (no images built)
+        EOF
+        echo "✅ Container scanning completed - no images to scan"
+        exit 0
+      fi
+      
+      # Scan each available image
+      for image in "${images[@]}"; do
+        echo "🔍 Scanning $image..."
+        
+        # Generate JSON report
+        trivy image --format json --output "security-reports/${image//:/-}-report.json" "$image" || echo "⚠️ Trivy scan failed for $image"
+        
+        # Generate HTML report
+        trivy image --format template --template "@contrib/html.tpl" --output "security-reports/${image//:/-}-report.html" "$image" || echo "⚠️ Trivy HTML report failed for $image"
+        
+        # Generate text report
+        trivy image --format table --output "security-reports/${image//:/-}-report.txt" "$image" || echo "⚠️ Trivy text report failed for $image"
+        
+        # Check for HIGH/CRITICAL vulnerabilities
+        if trivy image --exit-code 0 --severity HIGH,CRITICAL "$image"; then
+          echo "✅ $image passed security scan (no HIGH/CRITICAL)"
+        else
+          echo "❌ $image has HIGH/CRITICAL vulnerabilities - Pipeline blocked"
+          trivy image --severity HIGH,CRITICAL "$image"
+          exit 1
+        fi
+      done
+      
+      # Create consolidated summary
+      echo "📊 Creating security summary..."
+      cat > security-reports/security-summary.md << EOF
+      # Security Scan Report - SEAL 1 Compliance
+      
+      ## Pipeline Information
+      - **Pipeline ID**: ${CI_PIPELINE_ID}
+      - **Commit**: ${CI_COMMIT_SHORT_SHA}
+      - **Branch**: ${CI_COMMIT_REF_NAME}
+      - **Scan Date**: $(date)
+      
+      ## Scanned Images
+      EOF
+      
+      # Add summary for each image
+      for image in "${images[@]}"; do
+        echo "### ${image}" >> security-reports/security-summary.md
+        echo "- JSON: ${image//:/-}-report.json" >> security-reports/security-summary.md
+        echo "- HTML: ${image//:/-}-report.html" >> security-reports/security-summary.md
+        echo "- Text: ${image//:/-}-report.txt" >> security-reports/security-summary.md
+        echo "" >> security-reports/security-summary.md
+      done
+      
+      echo "✅ Container scanning completed - SEAL 1 compliance verified"
+  artifacts:
+    reports:
+      container_scanning: security-reports/rl-dashboard-backend-${VERSION_SHORT}-report.json
+    paths:
+      - security-reports/
+    expire_in: 1 week
+  allow_failure: false

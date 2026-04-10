@@ -1,0 +1,105 @@
+# Jira Pipeline Integration - GitLab CI Example
+# Este archivo muestra cómo integrar los scripts de Jira en los pipelines de GitLab
+
+stages:
+  - validate
+  - test
+  - deploy
+
+variables:
+  # Importante: Configurar estas variables en GitLab CI/CD Settings
+  # JIRA_TOKEN: $JIRA_TOKEN
+  # JIRA_EMAIL: $JIRA_EMAIL
+  
+  # O usar las variables del archivo config.py
+  PYTHONPATH: "$CI_PROJECT_DIR/scripts/jira-manage-tickets"
+
+before_script:
+  # Instalar dependencias
+  - pip install -r scripts/jira-manage-tickets/requirements.txt
+  # Configurar entorno (opcional, si se usan variables de entorno)
+  - export JIRA_TOKEN="$JIRA_TOKEN"
+  - export JIRA_EMAIL="$JIRA_EMAIL"
+
+# Pipeline para commits (push en merge requests)
+commit_jira_update:
+  stage: validate
+  script:
+    - |
+      echo "🤖 Jira Pipeline Integration - COMMIT EVENT"
+      echo "📅 Timestamp: $(date '+%Y-%m-%d %H:%M:%S')"
+      echo "🔍 Processing commit: $CI_COMMIT_MESSAGE"
+      
+      # Ejecutar script de Jira para commits
+      python scripts/jira-manage-tickets/jira_pipeline_workflow.py commit "$CI_COMMIT_MESSAGE"
+      
+      echo "✅ Commit processed successfully"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  allow_failure: false
+
+# Pipeline para merges (integración a main)
+merge_jira_update:
+  stage: deploy
+  script:
+    - |
+      echo "🚀 Jira Pipeline Integration - MERGE EVENT"
+      echo "📅 Timestamp: $(date '+%Y-%m-%d %H:%M:%S')"
+      echo "🔍 Processing merge: $CI_COMMIT_MESSAGE"
+      
+      # Ejecutar script de Jira para merges
+      python scripts/jira-manage-tickets/jira_pipeline_workflow.py merge "$CI_COMMIT_MESSAGE"
+      
+      echo "✅ Merge processed successfully"
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  allow_failure: false
+
+# Job opcional para troubleshooting
+jira_debug:
+  stage: validate
+  script:
+    - |
+      echo "🔍 Jira Debug Information"
+      echo "Jira Domain: redlook.atlassian.net"
+      echo "User: $JIRA_EMAIL"
+      echo "Commit Message: $CI_COMMIT_MESSAGE"
+      
+      # Extraer ticket del commit
+      TICKET=$(echo "$CI_COMMIT_MESSAGE" | grep -o '\[RLKB-[0-9]*\]' | head -1)
+      if [ -n "$TICKET" ]; then
+        echo "🎫 Found ticket: $TICKET"
+        
+        # Verificar estado del ticket
+        python scripts/jira-manage-tickets/ticket_details.py "${TICKET//[}"
+      else
+        echo "❌ No Jira ticket found in commit message"
+      fi
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: manual
+  allow_failure: true
+
+# Job para crear tickets de prueba (solo desarrollo)
+create_test_ticket:
+  stage: validate
+  script:
+    - |
+      echo "🎫 Creating test ticket..."
+      python scripts/jira-manage-tickets/create_test_ticket_simple.py
+  rules:
+    - if: $CI_COMMIT_BRANCH == "develop"
+      when: manual
+  allow_failure: true
+
+# Job para listar tickets (solo desarrollo)
+list_tickets:
+  stage: validate
+  script:
+    - |
+      echo "📋 Listing assigned tickets..."
+      python scripts/jira-manage-tickets/jira_tickets.py
+  rules:
+    - if: $CI_COMMIT_BRANCH == "develop"
+      when: manual
+  allow_failure: true

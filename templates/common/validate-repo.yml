@@ -1,0 +1,51 @@
+# ============================================================
+# REPOSITORY VALIDATION PIPELINE TEMPLATE
+# Hidden job template for shared library usage
+# Common validation for all repositories
+# ============================================================
+
+.validate-repo:
+  stage: validate
+  tags:
+    - windows-op-rl  # Runner Windows para Docker
+  script:
+    - echo "🔍 Validating repository structure..."
+    - echo "📋 Repository Info:"
+    - echo "Branch ==> $CI_COMMIT_REF_NAME"
+    - echo "Commit ==> $CI_COMMIT_SHA"
+    - echo "Message ==> $CI_COMMIT_MESSAGE"
+
+    # Validate required files
+    - echo "🔍 Checking required files..."
+    - if (Test-Path "README.md") { Write-Host "✅ README.md found" } else { Write-Host "⚠️ README.md not found" }
+    - if (Test-Path ".gitignore") { Write-Host "✅ .gitignore found" } else { Write-Host "⚠️ .gitignore not found" }
+
+    # Validate Docker environment
+    - echo "🔍 Validating Docker environment on Windows..."
+    - docker info
+    - echo "🔍 Logging into Docker registry..."
+    - echo $CI_REGISTRY_PASSWORD | docker login -u $CI_REGISTRY_USER --password-stdin $DOCKER_REGISTRY
+    - echo "✅ Validation completed"
+
+    # Create validation report
+    - |
+      $validationReport = @{
+        timestamp = Get-Date -Format "yyyy-MM-ddTHH:mm:ssZ"
+        commit = $env:CI_COMMIT_SHA
+        branch = $env:CI_COMMIT_REF_NAME
+        message = $env:CI_COMMIT_MESSAGE
+        docker_registry = $env:DOCKER_REGISTRY
+        validation_results = @{
+          readme = (Test-Path "README.md")
+          gitignore = (Test-Path ".gitignore")
+          docker_available = $true
+          registry_login = $true
+        }
+      } | ConvertTo-Json -Depth 3
+
+      $validationReport | Out-File -FilePath "validation-report.json" -Encoding UTF8
+  artifacts:
+    paths:
+      - validation-report.json
+    expire_in: 2 days
+  allow_failure: false

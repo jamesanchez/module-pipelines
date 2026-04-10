@@ -1,0 +1,128 @@
+# ============================================================
+# OFFLINE PACKAGE CREATION PIPELINE TEMPLATE
+# Hidden job template for shared library usage
+# Creates complete offline deployment package
+# ============================================================
+
+.winrm-offline-package:
+  stage: package
+  image: docker:24.0.6
+  services:
+    - docker:24.0.6-dind
+  variables:
+    DOCKER_DRIVER: overlay2
+    DOCKER_TLS_CERTDIR: "/certs"
+    PACKAGE_NAME: "rl-dashboard-offline-$VERSION_SHORT"
+  tags:
+    - ubuntu-ci-runner-jsg
+  script:
+    - echo "📦 Creating complete offline deployment package..."
+    - mkdir -p artifacts
+    - mkdir -p deploy-package/images
+
+    # Pull and save all images
+    - echo "📥 Pulling images for offline package..."
+    - docker pull "${DOCKER_IMAGE_BACKEND}:${VERSION_SHORT}"
+    - docker pull "${DOCKER_IMAGE_FRONTEND}:${VERSION_SHORT}"
+
+    - echo "💾 Saving images to tar files..."
+    - docker save -o "artifacts/backend-${VERSION_SHORT}.tar" "${DOCKER_IMAGE_BACKEND}:${VERSION_SHORT}"
+    - docker save -o "artifacts/frontend-${VERSION_SHORT}.tar" "${DOCKER_IMAGE_FRONTEND}:${VERSION_SHORT}"
+
+    # Copy images to deploy package
+    - cp artifacts/*.tar deploy-package/images/
+
+    # Create deployment scripts
+    - echo '#!/bin/bash' > deploy-package/load-images.sh
+    - echo 'echo "📥 Loading Docker images..."' >> deploy-package/load-images.sh
+    - echo "docker load -i images/backend-${VERSION_SHORT}.tar" >> deploy-package/load-images.sh
+    - echo "docker load -i images/frontend-${VERSION_SHORT}.tar" >> deploy-package/load-images.sh
+    - echo 'echo "✅ Images loaded successfully"' >> deploy-package/load-images.sh
+
+    - echo 'param(' > deploy-package/deploy.ps1
+    - echo "    [string]$Version = \"${VERSION_SHORT}\"" >> deploy-package/deploy.ps1
+    - echo ')' >> deploy-package/deploy.ps1
+    - echo '' >> deploy-package/deploy.ps1
+    - echo 'Write-Host "🚀 Starting RL Dashboard deployment..."' >> deploy-package/deploy.ps1
+    - echo 'Write-Host "Version: $Version"' >> deploy-package/deploy.ps1
+    - echo '' >> deploy-package/deploy.ps1
+    - echo '# Load Docker images' >> deploy-package/deploy.ps1
+    - echo 'Write-Host "📥 Loading Docker images..."' >> deploy-package/deploy.ps1
+    - echo 'docker load -i images/backend-$Version.tar' >> deploy-package/deploy.ps1
+    - echo 'docker load -i images/frontend-$Version.tar' >> deploy-package/deploy.ps1
+    - echo '' >> deploy-package/deploy.ps1
+    - echo '# Run docker-compose' >> deploy-package/deploy.ps1
+    - echo 'Write-Host "🔄 Starting services..."' >> deploy-package/deploy.ps1
+    - echo 'docker-compose down' >> deploy-package/deploy.ps1
+    - echo 'docker-compose up -d' >> deploy-package/deploy.ps1
+    - echo '' >> deploy-package/deploy.ps1
+    - echo 'Write-Host "✅ Deployment completed"' >> deploy-package/deploy.ps1
+    - echo 'Write-Host "🌐 Dashboard available at: http://localhost:3000"' >> deploy-package/deploy.ps1
+
+    # Create docker-compose for offline deployment
+    - echo 'version: "3.8"' > deploy-package/docker-compose.yml
+    - echo 'services:' >> deploy-package/docker-compose.yml
+    - echo '  backend:' >> deploy-package/docker-compose.yml
+    - echo "    image: ${DOCKER_IMAGE_BACKEND}:${VERSION_SHORT}" >> deploy-package/docker-compose.yml
+    - echo '    container_name: rl-dashboard-backend' >> deploy-package/docker-compose.yml
+    - echo '    ports:' >> deploy-package/docker-compose.yml
+    - echo '      - "8000:8000"' >> deploy-package/docker-compose.yml
+    - echo '    environment:' >> deploy-package/docker-compose.yml
+    - echo '      - NODE_ENV=production' >> deploy-package/docker-compose.yml
+    - echo '    restart: unless-stopped' >> deploy-package/docker-compose.yml
+    - echo '' >> deploy-package/docker-compose.yml
+    - echo '  frontend:' >> deploy-package/docker-compose.yml
+    - echo "    image: ${DOCKER_IMAGE_FRONTEND}:${VERSION_SHORT}" >> deploy-package/docker-compose.yml
+    - echo '    container_name: rl-dashboard-frontend' >> deploy-package/docker-compose.yml
+    - echo '    ports:' >> deploy-package/docker-compose.yml
+    - echo '      - "3000:3000"' >> deploy-package/docker-compose.yml
+    - echo '    depends_on:' >> deploy-package/docker-compose.yml
+    - echo '      - backend' >> deploy-package/docker-compose.yml
+    - echo '    restart: unless-stopped' >> deploy-package/docker-compose.yml
+
+    # Create README for offline package
+    - echo '# RL Dashboard - Offline Deployment Package' > deploy-package/README.md
+    - echo '' >> deploy-package/README.md
+    - echo "## Version: ${VERSION_SHORT}" >> deploy-package/README.md
+    - echo "## Created: $(date)" >> deploy-package/README.md
+    - echo '' >> deploy-package/README.md
+    - echo '## Quick Start' >> deploy-package/README.md
+    - echo '' >> deploy-package/README.md
+    - echo '### Windows (PowerShell):' >> deploy-package/README.md
+    - echo '```powershell' >> deploy-package/README.md
+    - echo '.\deploy.ps1' >> deploy-package/README.md
+    - echo '```' >> deploy-package/README.md
+    - echo '' >> deploy-package/README.md
+    - echo '### Linux/Mac:' >> deploy-package/README.md
+    - echo '```bash' >> deploy-package/README.md
+    - echo 'chmod +x load-images.sh' >> deploy-package/README.md
+    - echo './load-images.sh' >> deploy-package/README.md
+    - echo 'docker-compose up -d' >> deploy-package/README.md
+    - echo '```' >> deploy-package/README.md
+    - echo '' >> deploy-package/README.md
+    - echo '## Access' >> deploy-package/README.md
+    - echo '- Frontend: http://localhost:3000' >> deploy-package/README.md
+    - echo '- Backend API: http://localhost:8000' >> deploy-package/README.md
+    - echo '' >> deploy-package/README.md
+    - echo '## Included Images' >> deploy-package/README.md
+    - echo "- Backend: ${DOCKER_IMAGE_BACKEND}:${VERSION_SHORT}" >> deploy-package/README.md
+    - echo "- Frontend: ${DOCKER_IMAGE_FRONTEND}:${VERSION_SHORT}" >> deploy-package/README.md
+    - echo '' >> deploy-package/README.md
+    - echo '## Requirements' >> deploy-package/README.md
+    - echo '- Docker Engine' >> deploy-package/README.md
+    - echo '- Docker Compose' >> deploy-package/README.md
+    - echo '- At least 2GB RAM' >> deploy-package/README.md
+    - echo '- At least 5GB disk space' >> deploy-package/README.md
+
+    # Make scripts executable
+    - chmod +x deploy-package/load-images.sh
+
+    # Create final package
+    - tar -czf "${PACKAGE_NAME}.tar.gz" deploy-package/
+
+    - echo "✅ Offline package created: ${PACKAGE_NAME}.tar.gz"
+    - echo "📊 Package size: $(du -h ${PACKAGE_NAME}.tar.gz | cut -f1)"
+  artifacts:
+    paths:
+      - "${PACKAGE_NAME}.tar.gz"
+    expire_in: 30 days

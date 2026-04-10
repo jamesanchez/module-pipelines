@@ -1,0 +1,161 @@
+# ============================================================
+# CONTAINER SECURITY SCAN PIPELINE
+# Enhanced Trivy scan with exit codes for HIGH,CRITICAL severity
+# ============================================================
+
+container-scan:
+  stage: container-scan
+  image: aquasec/trivy:latest
+  tags:
+    - linux
+  needs:
+    - job: build-backend-image
+    - job: build-frontend-image
+  variables:
+    TRIVY_SEVERITY: "HIGH,CRITICAL"
+    TRIVY_EXIT_CODE: "1"
+  script:
+    - echo "🔍 Running enhanced container security scan..."
+    - |
+      # Define images to scan
+      images=(
+        "rl-dashboard-backend:${VERSION}"
+        "rl-dashboard-frontend:${VERSION}"
+      )
+
+      echo "📋 Scanning images with severity: ${TRIVY_SEVERITY}"
+      echo "Exit code on vulnerability: ${TRIVY_EXIT_CODE}"
+
+      # Create scan reports directory
+      mkdir -p security-reports
+
+      # Scan each image
+      for image in "${images[@]}"; do
+        echo "🔍 Scanning $image..."
+
+        # Generate JSON report
+        trivy image --format json --output "security-reports/$(echo $image | tr ':' '-').json" "$image"
+
+        # Scan with exit code for HIGH,CRITICAL vulnerabilities
+        if trivy image --exit-code ${TRIVY_EXIT_CODE} --severity ${TRIVY_SEVERITY} "$image"; then
+          echo "✅ $image passed security scan"
+        else
+          echo "❌ $image has ${TRIVY_SEVERITY} vulnerabilities"
+          # Continue with pipeline but mark as failed
+          SCAN_FAILED=true
+        fi
+
+        # Generate summary report
+        echo "📊 Generating summary for $image..."
+        trivy image --severity ${TRIVY_SEVERITY} --format table "$image" >> security-reports/scan-summary.txt
+        echo "" >> security-reports/scan-summary.txt
+      done
+
+      # Create consolidated security report
+      cat > security-reports/security-summary.json << EOF
+      {
+        "scan_date": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+        "scanner": "trivy",
+        "version": "$(trivy version | head -1)",
+        "severity_threshold": "${TRIVY_SEVERITY}",
+        "images_scanned": ${#images[@]},
+        "pipeline": {
+          "id": "${CI_PIPELINE_ID}",
+          "commit": "${CI_COMMIT_SHA}",
+          "branch": "${CI_COMMIT_REF_NAME}"
+        },
+        "results": {
+          "backend": {
+            "image": "rl-dashboard-backend:${VERSION}",
+            "report": "security-reports/rl-dashboard-backend-${VERSION}.json"
+          },
+          "frontend": {
+            "image": "rl-dashboard-frontend:${VERSION}",
+            "report": "security-reports/rl-dashboard-frontend-${VERSION}.json"
+          }
+        },
+        "scan_failed": ${SCAN_FAILED:-false}
+      }
+      EOF
+
+      # Generate HTML summary
+      cat > security-reports/index.html << 'EOF'
+      <!DOCTYPE html>
+      <html lang="en">
+      <head>
+          <meta charset="UTF-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1.0">
+          <title>Container Security Scan Report</title>
+          <style>
+              body { font-family: Arial, sans-serif; margin: 20px; background: #f5f5f5; }
+              .container { max-width: 1000px; margin: 0 auto; background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
+              .header { text-align: center; margin-bottom: 30px; padding-bottom: 20px; border-bottom: 2px solid #e0e0e0; }
+              .section { margin: 20px 0; padding: 15px; border: 1px solid #ddd; border-radius: 5px; }
+              .section h2 { color: #333; margin-top: 0; }
+              .severity-high { color: #dc3545; font-weight: bold; }
+              .severity-critical { color: #721c24; font-weight: bold; }
+              .status { padding: 5px 10px; border-radius: 3px; color: white; font-weight: bold; }
+              .status.pass { background: #28a745; }
+              .status.fail { background: #dc3545; }
+              .links { margin-top: 10px; }
+              .links a { display: inline-block; margin: 5px 10px 5px 0; padding: 8px 15px; background: #007bff; color: white; text-decoration: none; border-radius: 3px; }
+              .links a:hover { background: #0056b3; }
+          </style>
+      </head>
+      <body>
+          <div class="container">
+              <div class="header">
+                  <h1>🔒 Container Security Scan Report</h1>
+                  <p><strong>Generated:</strong> $(date)</p>
+                  <p><strong>Scanner:</strong> Trivy</p>
+                  <p><strong>Severity Threshold:</strong> ${TRIVY_SEVERITY}</p>
+                  <p><strong>Pipeline ID:</strong> ${CI_PIPELINE_ID}</p>
+              </div>
+
+              <div class="section">
+                  <h2>📊 Scan Results</h2>
+                  <p><strong>Images Scanned:</strong> 2 (backend, frontend)</p>
+                  <p><strong>Status:</strong> <span class="status ${SCAN_FAILED:-pass}">${SCAN_FAILED:+FAILED+:+PASSED+}</span></p>
+              </div>
+
+              <div class="section">
+                  <h2>🔍 Detailed Reports</h2>
+                  <div class="links">
+                      <a href="rl-dashboard-backend-${VERSION}.json">Backend Scan (JSON)</a>
+                      <a href="rl-dashboard-frontend-${VERSION}.json">Frontend Scan (JSON)</a>
+                      <a href="scan-summary.txt">Scan Summary (Text)</a>
+                      <a href="security-summary.json">Security Summary (JSON)</a>
+                  </div>
+              </div>
+
+              <div class="section">
+                  <h2>⚠️ Severity Levels</h2>
+                  <p><span class="severity-high">HIGH:</span> Security vulnerabilities that should be addressed</p>
+                  <p><span class="severity-critical">CRITICAL:</span> Critical security vulnerabilities requiring immediate attention</p>
+              </div>
+          </div>
+      </body>
+      </html>
+      EOF
+
+      echo "📊 Security scan completed"
+      echo "📋 Reports generated in security-reports/"
+
+      # Exit with error if any scan failed
+      if [[ "${SCAN_FAILED}" == "true" ]]; then
+        echo "❌ Security scan failed - vulnerabilities found"
+        exit 1
+      fi
+
+      echo "✅ All images passed security scan"
+  artifacts:
+    paths:
+      - security-reports/
+    expire_in: 1 month
+  allow_failure: false
+  rules:
+    - if: $DEPLOY_MODE == "ci"
+    - if: $DEPLOY_MODE == "on-demand" && $DEPLOY_TYPE == null
+    - if: $DEPLOY_MODE == "on-demand" && $DEPLOY_TYPE == "offline"
+    - if: $DEPLOY_MODE == "on-demand" && $DEPLOY_TYPE == "package"
+    - if: $DEPLOY_MODE == "on-demand" && $DEPLOY_TYPE == "remote"

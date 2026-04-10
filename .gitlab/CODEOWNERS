@@ -1,0 +1,19 @@
+# Reglas globales (Default)
+# Si no hay una regla específica abajo, estos usuarios son los responsables.
+* @admin_devops @tech_lead_vision @jsanchez
+
+# Reglas por tipo de tecnología
+# Solo el equipo senior de Frontend debe aprobar cambios en los templates de Vue/React
+/templates/frontend/ @frontend_lead @tech_lead_vision @jsanchez
+
+# Solo el equipo de Backend/Data debe aprobar cambios en la lógica de bases de datos
+/templates/backend/ @backend_architect @db_admin @jsanchez
+
+# Infraestructura y Despliegue (Docker, Kubernetes, AWS)
+# Cambios en cómo se construyen las imágenes o se despliega en producción
+/templates/docker/ @admin_devops @jsanchez
+/templates/deploy/ @admin_devops @security_officer @jsanchez
+
+# Documentación
+# Cualquier desarrollador puede sugerir cambios en la documentación sin aprobación estricta
+/docs/ @developers_group @jsanchez

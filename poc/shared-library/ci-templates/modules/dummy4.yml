@@ -1,0 +1,63 @@
+# Dummy Module 4 - Performance Test
+# Módulo dummy que simula pruebas de rendimiento
+
+variables:
+  DUMMY4_ENABLED: "true"
+  PERFORMANCE_TARGET: "1000"
+
+# Configuración para runners Linux
+.linux_runner:
+  tags:
+    - ubuntu-ci-runner-jsg
+
+.dummy4_template:
+  extends: .linux_runner
+  stage: test
+  image: alpine:latest
+  before_script:
+    - |
+      function dummy4_performance_test() {
+        echo "⚡ Dummy4: Performance test started"
+        echo "🎯 Performance target: $PERFORMANCE_TARGET req/s"
+
+        # Simulación de prueba de rendimiento
+        echo "🚀 Starting load test..."
+        sleep 2
+
+        # Simulación de resultados
+        RESPONSE_TIME=$(shuf -i 50-200 -n 1)
+        THROUGHPUT=$(shuf -i 800-1200 -n 1)
+
+        echo "📊 Performance results:"
+        echo "   Response time: ${RESPONSE_TIME}ms"
+        echo "   Throughput: ${THROUGHPUT} req/s"
+
+        if [ $THROUGHPUT -ge $PERFORMANCE_TARGET ]; then
+          echo "✅ Performance target achieved"
+        else
+          echo "⚠️  Performance target not met"
+        fi
+
+        echo "⚡ Dummy4 performance test completed"
+        return 0
+      }
+
+      function stress_test() {
+        echo "💪 Running stress test..."
+        sleep 1
+        echo "🔥 Stress test: PASSED"
+        echo "💪 Memory usage: Normal"
+        echo "💪 CPU usage: Optimal"
+        return 0
+      }
+  script:
+    - dummy4_performance_test
+    - stress_test
+  rules:
+    - if: $DUMMY4_ENABLED == "true"
+  timeout: 15m
+
+dummy4_performance_validation:
+  extends: .dummy4_template
+  variables:
+    TEST_TYPE: "load"

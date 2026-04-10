@@ -1,0 +1,19 @@
+param(
+    [string]$Version = "${VERSION_SHORT}"
+)
+
+Write-Host "🚀 Starting RL Dashboard deployment..."
+Write-Host "Version: $Version"
+
+# Load Docker images
+Write-Host "📥 Loading Docker images..."
+docker load -i images/backend-$Version.tar
+docker load -i images/frontend-$Version.tar
+
+# Run docker-compose
+Write-Host "🔄 Starting services..."
+docker-compose down
+docker-compose up -d
+
+Write-Host "✅ Deployment completed"
+Write-Host "🌐 Dashboard available at: http://localhost:3000"

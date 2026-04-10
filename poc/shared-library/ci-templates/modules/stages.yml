@@ -1,0 +1,66 @@
+# Stages Configuration
+# Definición de stages para el pipeline
+
+stages:
+  - validate      # Validaciones básicas y de cambios
+  - security      # Validaciones de seguridad
+  - quality       # Validaciones de calidad
+  - test          # Pruebas de rendimiento
+  - integration   # Pruebas de integración
+  - deploy        # Despliegue (si aplica)
+
+# Variables globales para los stages
+variables:
+  PIPELINE_TIMEOUT: "60m"
+  RETRY_LIMIT: "2"
+
+# Configuración global de stages
+.stage_configuration:
+  retry: 1
+  interruptible: true
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths:
+      - logs/
+      - reports/
+
+# Plantilla para jobs de validación
+.validation_job_template:
+  extends: .stage_configuration
+  stage: validate
+  artifacts:
+    reports:
+      junit: reports/validation-*.xml
+
+# Plantilla para jobs de seguridad
+.security_job_template:
+  extends: .stage_configuration
+  stage: security
+  artifacts:
+    reports:
+      security: reports/security-*.json
+
+# Plantilla para jobs de calidad
+.quality_job_template:
+  extends: .stage_configuration
+  stage: quality
+  artifacts:
+    reports:
+      codequality: reports/quality-*.json
+
+# Plantilla para jobs de prueba
+.test_job_template:
+  extends: .stage_configuration
+  stage: test
+  artifacts:
+    reports:
+      junit: reports/test-*.xml
+
+# Plantilla para jobs de integración
+.integration_job_template:
+  extends: .stage_configuration
+  stage: integration
+  artifacts:
+    reports:
+      junit: reports/integration-*.xml

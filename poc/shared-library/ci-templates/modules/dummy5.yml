@@ -1,0 +1,63 @@
+# Dummy Module 5 - Integration Test
+# Módulo dummy que simula pruebas de integración
+
+variables:
+  DUMMY5_ENABLED: "true"
+  INTEGRATION_ENV: "staging"
+
+# Configuración para runners Linux
+.linux_runner:
+  tags:
+    - ubuntu-ci-runner-jsg
+
+.dummy5_template:
+  extends: .linux_runner
+  stage: integration
+  image: alpine:latest
+  before_script:
+    - |
+      function dummy5_integration_test() {
+        echo "🔗 Dummy5: Integration test started"
+        echo "🌍 Integration environment: $INTEGRATION_ENV"
+
+        # Simulación de pruebas de integración
+        echo "🔌 Testing API connections..."
+        sleep 1
+        echo "✅ API connections: OK"
+
+        echo "🗄️  Testing database connectivity..."
+        sleep 1
+        echo "✅ Database: Connected"
+
+        echo "🌐 Testing external services..."
+        sleep 1
+        echo "✅ External services: Available"
+
+        echo "🔗 Dummy5 integration test completed"
+        return 0
+      }
+
+      function end_to_end_test() {
+        echo "🔄 Running end-to-end test..."
+        echo "📤 Testing data flow..."
+        sleep 1
+        echo "✅ Data flow: Correct"
+
+        echo "📥 Testing response processing..."
+        sleep 1
+        echo "✅ Response processing: Working"
+
+        echo "🔄 End-to-end test: PASSED"
+        return 0
+      }
+  script:
+    - dummy5_integration_test
+    - end_to_end_test
+  rules:
+    - if: $DUMMY5_ENABLED == "true"
+  timeout: 12m
+
+dummy5_integration_validation:
+  extends: .dummy5_template
+  variables:
+    TEST_SCOPE: "full"

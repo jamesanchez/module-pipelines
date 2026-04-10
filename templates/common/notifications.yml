@@ -1,0 +1,157 @@
+# ============================================================
+# NOTIFICATIONS PIPELINE TEMPLATE
+# Hidden job template for shared library usage
+# Common notifications for pipeline status
+# ============================================================
+
+.notify-success:
+  stage: .post
+  image: alpine:latest
+  tags:
+    - ubuntu-ci-runner-jsg
+  when: on_success
+  script:
+    - echo "✅ Pipeline completed successfully!"
+    - echo "📊 Pipeline Summary:"
+    - echo "Project: $CI_PROJECT_NAME"
+    - echo "Branch: $CI_COMMIT_REF_NAME"
+    - echo "Commit: $CI_COMMIT_SHORT_SHA"
+    - echo "Pipeline: $CI_PIPELINE_URL"
+
+    # Create success notification
+    - |
+      cat > success-notification.json << EOF
+      {
+        "status": "success",
+        "timestamp": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+        "project": {
+          "name": "$CI_PROJECT_NAME",
+          "url": "$CI_PROJECT_URL"
+        },
+        "commit": {
+          "sha": "$CI_COMMIT_SHA",
+          "short_sha": "$CI_COMMIT_SHORT_SHA",
+          "message": "$CI_COMMIT_MESSAGE",
+          "branch": "$CI_COMMIT_REF_NAME"
+        },
+        "pipeline": {
+          "url": "$CI_PIPELINE_URL",
+          "id": "$CI_PIPELINE_ID"
+        },
+        "message": "🎉 Pipeline completed successfully! All tests passed and images deployed."
+      }
+      EOF
+  artifacts:
+    paths:
+      - success-notification.json
+    expire_in: 7 days
+
+.notify-failure:
+  stage: .post
+  image: alpine:latest
+  tags:
+    - ubuntu-ci-runner-jsg
+  when: on_failure
+  script:
+    - echo "❌ Pipeline failed!"
+    - echo "📊 Failure Summary:"
+    - echo "Project: $CI_PROJECT_NAME"
+    - echo "Branch: $CI_COMMIT_REF_NAME"
+    - echo "Commit: $CI_COMMIT_SHORT_SHA"
+    - echo "Pipeline: $CI_PIPELINE_URL"
+
+    # Create failure notification
+    - |
+      cat > failure-notification.json << EOF
+      {
+        "status": "failure",
+        "timestamp": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+        "project": {
+          "name": "$CI_PROJECT_NAME",
+          "url": "$CI_PROJECT_URL"
+        },
+        "commit": {
+          "sha": "$CI_COMMIT_SHA",
+          "short_sha": "$CI_COMMIT_SHORT_SHA",
+          "message": "$CI_COMMIT_MESSAGE",
+          "branch": "$CI_COMMIT_REF_NAME"
+        },
+        "pipeline": {
+          "url": "$CI_PIPELINE_URL",
+          "id": "$CI_PIPELINE_ID"
+        },
+        "message": "❌ Pipeline failed! Please check the logs and fix the issues."
+      }
+      EOF
+  artifacts:
+    paths:
+      - failure-notification.json
+    expire_in: 7 days
+
+# Slack notification (optional - requires SLACK_WEBHOOK variable)
+.notify-slack:
+  stage: .post
+  image: curlimages/curl:latest
+  tags:
+    - ubuntu-ci-runner-jsg
+  when: always
+  script:
+    - |
+      if [ -n "$SLACK_WEBHOOK" ]; then
+        echo "📢 Sending Slack notification..."
+
+        STATUS="failed"
+        COLOR="danger"
+        EMOJI="❌"
+
+        if [ "$CI_PIPELINE_SOURCE" = "merge_request_event" ]; then
+          if [ -z "$CI_JOB_STATUS" ] || [ "$CI_JOB_STATUS" = "success" ]; then
+            STATUS="succeeded"
+            COLOR="good"
+            EMOJI="✅"
+          fi
+        fi
+
+        PAYLOAD=$(cat << EOF
+        {
+          "attachments": [
+            {
+              "color": "$COLOR",
+              "title": "$EMOJI Pipeline $STATUS",
+              "title_link": "$CI_PIPELINE_URL",
+              "fields": [
+                {
+                  "title": "Project",
+                  "value": "$CI_PROJECT_NAME",
+                  "short": true
+                },
+                {
+                  "title": "Branch",
+                  "value": "$CI_COMMIT_REF_NAME",
+                  "short": true
+                },
+                {
+                  "title": "Commit",
+                  "value": "<$CI_PROJECT_URL/commit/$CI_COMMIT_SHA|$CI_COMMIT_SHORT_SHA>",
+                  "short": true
+                },
+                {
+                  "title": "Author",
+                  "value": "$CI_COMMIT_AUTHOR",
+                  "short": true
+                }
+              ],
+              "footer": "GitLab CI/CD",
+              "ts": $(date +%s)
+            }
+          ]
+        }
+        EOF
+        )
+
+        curl -X POST -H 'Content-type: application/json' --data "$PAYLOAD" "$SLACK_WEBHOOK"
+        echo "✅ Slack notification sent"
+      else
+        echo "⚠️ SLACK_WEBHOOK not configured, skipping Slack notification"
+      fi
+  allow_failure: true

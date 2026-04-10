@@ -1,0 +1,58 @@
+# ============================================================
+# JIRA ON-DEMAND VALIDATION MODULE
+# ============================================================
+# Este módulo se encarga de registrar los deployments ON-DEMAND en JIRA
+# Se ejecuta al finalizar cualquier tipo de deploy (OFFLINE, REMOTE, ONLINE)
+
+# --- JIRA VALIDATION FOR ON-DEMAND TRIGGERS ---
+jira-on-demand-validation:
+  stage: deploy
+  needs: 
+    - ["trigger-offline-installer", "build-backend-image", "build-frontend-image", "build-postgres-image", "build-adminer-image", "build-keycloak-image", "build-minio-image", "build-immudb-image", "push-docker-images-offline", "create-images-manifest", "save-complete-docker-artifacts", "build_windows_offline_installer"]
+    - ["trigger-remote-deploy", "remote-deploy-placeholder"]
+    - ["trigger-online-installer", "build_windows_online_installer"]
+  image: python:3.11-slim
+  tags:
+    - ubuntu-ci-runner-jsg
+  rules:
+    # SOLO ejecutar en modo ON-DEMAND al finalizar cualquier deploy
+    - if: '$DEPLOY_MODE == "ON-DEMAND"'
+  before_script:
+    - apt-get update && apt-get install -y git curl jq
+    - pip install requests python-gitlab
+  script:
+    - |
+      echo "🤖 Jira Pipeline Integration - ON-DEMAND DEPLOYMENT COMPLETED"
+      echo "📅 Timestamp: $(date '+%Y-%m-%d %H:%M:%S')"
+      echo "👤 Author: $GITLAB_USER_NAME ($GITLAB_USER_EMAIL)"
+      echo "🔧 Username: $GITLAB_USER_NAME"
+      echo "⏰ Pipeline Timestamp: $CI_PIPELINE_CREATED_AT"
+      echo "🏗️ Deploy Type: $DEPLOY_TYPE"
+      echo "🌐 Repository: $CI_PROJECT_PATH"
+      
+      # Determinar qué deploy se completó basado en DEPLOY_TYPE
+      case "$DEPLOY_TYPE" in
+        "OFFLINE_INSTALLER")
+          DEPLOY_STATUS="✅ Offline Installer COMPLETADO"
+          ;;
+        "REMOTE_DEPLOY")
+          DEPLOY_STATUS="✅ Remote Deploy COMPLETADO"
+          ;;
+        "ONLINE_INSTALLER")
+          DEPLOY_STATUS="✅ Online Installer COMPLETADO"
+          ;;
+        *)
+          DEPLOY_STATUS="✅ ON-DEMAND Deployment COMPLETADO"
+          ;;
+      esac
+      
+      echo "🎯 $DEPLOY_STATUS"
+      
+      # Extraer nombre del autor desde CI_COMMIT_AUTHOR
+      AUTHOR_NAME=$(echo "$CI_COMMIT_AUTHOR" | sed 's/ <.*//')
+      echo "AUTHOR_NAME_EXTRAIDO = $AUTHOR_NAME"
+      
+      # Ejecutar script de Jira para registrar deploy completado
+      python ../module-pipelines/scripts/jira-manage-tickets/jira_pipeline_workflow.py trigger "$DEPLOY_STATUS" --author "$AUTHOR_NAME" --email "$GITLAB_USER_EMAIL" --username "$GITLAB_USER_NAME" --timestamp "$CI_PIPELINE_CREATED_AT" --deploy-type "$DEPLOY_TYPE" --repository "$CI_PROJECT_PATH"
+      
+      echo "✅ ON-DEMAND deployment completion registered in JIRA"

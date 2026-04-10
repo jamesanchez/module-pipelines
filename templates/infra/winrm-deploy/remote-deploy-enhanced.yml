@@ -1,0 +1,378 @@
+# ============================================================
+# ENHANCED REMOTE DEPLOYMENT PIPELINE
+# Advanced WinRM deployment with Python and comprehensive error handling
+# ============================================================
+
+remote-deploy:
+  stage: deploy
+  image: python:3.11-slim
+  tags:
+    - linux
+  needs:
+    - job: push-images
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq openssh-client curl
+    - pip install requests urllib3
+  script:
+    - echo "🚀 Deploying to remote Windows machine..."
+    - |
+      # Validate required variables
+      if [[ -z "$WINRM_HOST" ]] || [[ -z "$WINRM_USER" ]] || [[ -z "$WINRM_PASSWORD" ]]; then
+          echo "❌ Missing WinRM connection details"
+          echo "Required: WINRM_HOST, WINRM_USER, WINRM_PASSWORD variables"
+          exit 1
+      fi
+
+      echo "📡 Connection Details:"
+      echo "   Host: $WINRM_HOST"
+      echo "   Port: ${WINRM_PORT:-5986}"
+      echo "   User: $WINRM_USER"
+
+      # Create enhanced deployment script
+      cat > remote_deploy.py << 'EOF'
+      import requests
+      import base64
+      import sys
+      import os
+      import json
+      import urllib3
+      from datetime import datetime
+
+      # Disable SSL warnings for self-signed certificates
+      urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+
+      # WinRM configuration
+      host = os.environ.get('WINRM_HOST')
+      user = os.environ.get('WINRM_USER')
+      password = os.environ.get('WINRM_PASSWORD')
+      port = os.environ.get('WINRM_PORT', '5986')
+      registry = os.environ.get('DOCKER_REGISTRY', 'articuno:5000')
+      namespace = os.environ.get('DOCKER_NAMESPACE', 'rl-dashboard')
+      version = os.environ.get('VERSION_SHORT', 'latest')
+
+      print(f"🔧 Deployment Configuration:")
+      print(f"   Target: {host}:{port}")
+      print(f"   Registry: {registry}")
+      print(f"   Namespace: {namespace}")
+      print(f"   Version: {version}")
+
+      # Create WinRM session
+      url = f"https://{host}:{port}/wsman"
+
+      headers = {
+          'Content-Type': 'application/soap+xml;charset=UTF-8',
+          'Authorization': f'Basic {base64.b64encode(f"{user}:{password}".encode()).decode()}'
+      }
+
+      # Enhanced PowerShell deployment script
+      ps_command = f"""
+      $ErrorActionPreference = "Stop"
+      $ProgressPreference = "SilentlyContinue"
+
+      Write-Host "🚀 Starting RL Dashboard Remote Deployment" -ForegroundColor Green
+      Write-Host "=========================================" -ForegroundColor Green
+      Write-Host "Started at: $(Get-Date)" -ForegroundColor Cyan
+
+      # Create deployment directory
+      $deployPath = "C:\\deployments\\rl-dashboard"
+      if (!(Test-Path $deployPath)) {{
+          Write-Host "📁 Creating deployment directory: $deployPath" -ForegroundColor Yellow
+          New-Item -ItemType Directory -Path $deployPath -Force
+      }} else {{
+          Write-Host "📁 Deployment directory exists: $deployPath" -ForegroundColor Green
+      }}
+
+      # Navigate to deployment directory
+      Set-Location $deployPath
+
+      # Check Docker installation
+      Write-Host "🐋 Checking Docker installation..." -ForegroundColor Yellow
+      try {{
+          docker version | Out-Null
+          Write-Host "✅ Docker is installed and running" -ForegroundColor Green
+      }}
+      catch {{
+          Write-Host "❌ Docker is not installed or not running" -ForegroundColor Red
+          exit 1
+      }}
+
+      # Check Docker Compose installation
+      Write-Host "🔧 Checking Docker Compose..." -ForegroundColor Yellow
+      try {{
+          docker-compose version | Out-Null
+          Write-Host "✅ Docker Compose is installed" -ForegroundColor Green
+      }}
+      catch {{
+          Write-Host "⚠️ Docker Compose not found, attempting to install..." -ForegroundColor Yellow
+          try {{
+              $composeUrl = "https://github.com/docker/compose/releases/latest/download/docker-compose-Windows-x86_64.exe"
+              $composePath = "C:\\Program Files\\Docker\\docker-compose.exe"
+
+              if (!(Test-Path "C:\\Program Files\\Docker")) {{
+                  New-Item -ItemType Directory -Path "C:\\Program Files\\Docker" -Force
+              }}
+
+              Write-Host "📥 Downloading Docker Compose..." -ForegroundColor Cyan
+              Invoke-WebRequest -Uri $composeUrl -OutFile $composePath
+
+              # Add to PATH if not already there
+              $currentPath = [Environment]::GetEnvironmentVariable("PATH", "Machine")
+              if ($currentPath -notlike "*C:\\Program Files\\Docker*") {{
+                  [Environment]::SetEnvironmentVariable("PATH", $currentPath + ";C:\\Program Files\\Docker", "Machine")
+                  $env:PATH = $env:PATH + ";C:\\Program Files\\Docker"
+              }}
+
+              Write-Host "✅ Docker Compose installed successfully" -ForegroundColor Green
+          }}
+          catch {{
+              Write-Host "❌ Failed to install Docker Compose: $($_.Exception.Message)" -ForegroundColor Red
+              exit 1
+          }}
+      }}
+
+      # Create docker-compose.yml if it doesn't exist
+      $composeFile = "$deployPath\\docker-compose.yml"
+      if (!(Test-Path $composeFile)) {{
+          Write-Host "📝 Creating docker-compose.yml..." -ForegroundColor Yellow
+          $composeContent = @"
+      version: '3.8'
+
+      services:
+        backend:
+          image: {registry}/{namespace}/backend:{version}
+          container_name: rl-dashboard-backend
+          ports:
+            - "8000:8000"
+          environment:
+            - NODE_ENV=production
+            - PORT=8000
+          restart: unless-stopped
+          healthcheck:
+            test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+            interval: 30s
+            timeout: 10s
+            retries: 3
+            start_period: 40s
+
+        frontend:
+          image: {registry}/{namespace}/frontend:{version}
+          container_name: rl-dashboard-frontend
+          ports:
+            - "3000:3000"
+          depends_on:
+            - backend
+          environment:
+            - NODE_ENV=production
+            - REACT_APP_API_URL=http://localhost:8000
+          restart: unless-stopped
+          healthcheck:
+            test: ["CMD", "curl", "-f", "http://localhost:3000"]
+            interval: 30s
+            timeout: 10s
+            retries: 3
+            start_period: 40s
+
+      networks:
+        default:
+          name: rl-dashboard-network
+      "@
+
+          $composeContent | Out-File -FilePath $composeFile -Encoding UTF8
+          Write-Host "✅ docker-compose.yml created" -ForegroundColor Green
+      }} else {{
+          Write-Host "📝 docker-compose.yml already exists" -ForegroundColor Green
+      }}
+
+      # Login to Docker registry
+      Write-Host "🔑 Logging into Docker registry..." -ForegroundColor Yellow
+      try {{
+          $registryUser = $env:CI_REGISTRY_USER
+          $registryPassword = $env:CI_REGISTRY_PASSWORD
+
+          if ($registryUser -and $registryPassword) {{
+              $encodedCredentials = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("$($registryUser):$($registryPassword)"))
+              docker login {registry} -u $registryUser --password-stdin
+              Write-Host "✅ Successfully logged into registry" -ForegroundColor Green
+          }} else {{
+              Write-Host "⚠️ No registry credentials provided, attempting anonymous pull" -ForegroundColor Yellow
+          }}
+      }}
+      catch {{
+          Write-Host "⚠️ Registry login failed, continuing with anonymous pull" -ForegroundColor Yellow
+      }}
+
+      # Stop existing services
+      Write-Host "🛑 Stopping existing services..." -ForegroundColor Yellow
+      try {{
+          docker-compose down
+          Write-Host "✅ Existing services stopped" -ForegroundColor Green
+      }}
+      catch {{
+          Write-Host "⚠️ No existing services to stop" -ForegroundColor Yellow
+      }}
+
+      # Pull latest images
+      Write-Host "📥 Pulling Docker images..." -ForegroundColor Yellow
+      try {{
+          docker-compose pull
+          Write-Host "✅ Images pulled successfully" -ForegroundColor Green
+      }}
+      catch {{
+          Write-Host "❌ Failed to pull images: $($_.Exception.Message)" -ForegroundColor Red
+          exit 1
+      }}
+
+      # Start services
+      Write-Host "🚀 Starting RL Dashboard services..." -ForegroundColor Yellow
+      try {{
+          docker-compose up -d
+          Write-Host "✅ Services started successfully" -ForegroundColor Green
+      }}
+      catch {{
+          Write-Host "❌ Failed to start services: $($_.Exception.Message)" -ForegroundColor Red
+          exit 1
+      }}
+
+      # Wait for services to be healthy
+      Write-Host "⏳ Waiting for services to be healthy..." -ForegroundColor Yellow
+      $maxWait = 120  # 2 minutes
+      $waited = 0
+      $healthy = $false
+
+      while ($waited -lt $maxWait -and -not $healthy) {{
+          Start-Sleep -Seconds 10
+          $waited += 10
+
+          try {{
+              $backendHealth = docker inspect rl-dashboard-backend --format='{{{{.State.Health.Status}}}}' 2>$null
+              $frontendHealth = docker inspect rl-dashboard-frontend --format='{{{{.State.Health.Status}}}}' 2>$null
+
+              if ($backendHealth -eq "healthy" -and $frontendHealth -eq "healthy") {{
+                  $healthy = $true
+                  Write-Host "✅ All services are healthy" -ForegroundColor Green
+              }} else {{
+                  Write-Host "⏳ Waiting... Backend: $backendHealth, Frontend: $frontendHealth" -ForegroundColor Cyan
+              }}
+          }}
+          catch {{
+              Write-Host "⏳ Checking service health... ($waited/$maxWait seconds)" -ForegroundColor Cyan
+          }}
+      }}
+
+      if (-not $healthy) {{
+          Write-Host "⚠️ Services did not become healthy within timeout" -ForegroundColor Yellow
+      }}
+
+      # Show service status
+      Write-Host "📊 Service Status:" -ForegroundColor Cyan
+      docker-compose ps
+
+      # Show logs
+      Write-Host "📋 Recent logs:" -ForegroundColor Cyan
+      docker-compose logs --tail=20
+
+      Write-Host "✅ Deployment completed successfully!" -ForegroundColor Green
+      Write-Host "🌐 Access Points:" -ForegroundColor Cyan
+      Write-Host "   Frontend: http://localhost:3000" -ForegroundColor White
+      Write-Host "   Backend:  http://localhost:8000" -ForegroundColor White
+      Write-Host "📋 View logs with: docker-compose logs -f" -ForegroundColor Gray
+      Write-Host "🛑 Stop services with: docker-compose down" -ForegroundColor Gray
+      Write-Host "Deployment completed at: $(Get-Date)" -ForegroundColor Green
+      """
+
+      # Enhanced WinRM SOAP request with better error handling
+      def create_winrm_request(command):
+          return f'''<?xml version="1.0" encoding="UTF-8"?>
+      <s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:wsmid="http://schemas.dmtf.org/wbem/wsman/identity/1/wsmanidentity.xsd" xmlns:wsen="http://www.w3.org/2005/08/addressing" xmlns:wsman="http://schemas.dmtf.org/wbem/wsman/1/wsman.xsd" xmlns:wsa="http://schemas.xmlsoap.org/ws/2004/08/addressing">
+          <s:Header>
+              <wsa:To>{url}</wsa:To>
+              <wsa:ReplyTo>
+                  <wsa:Address mustUnderstand="1">http://schemas.xmlsoap.org/ws/2004/08/addressing/role/anonymous</wsa:Address>
+              </wsa:ReplyTo>
+              <wsa:MessageID>uuid:{datetime.now().strftime("%Y%m%d-%H%M%S")}</wsa:MessageID>
+              <wsman:ResourceURI mustUnderstand="true">http://schemas.microsoft.com/wbem/wsman/1/windows/shell/cmd</wsman:ResourceURI>
+              <wsman:OperationTimeout>PT300.000S</wsman:OperationTimeout>
+              <wsa:Action mustUnderstand="true">http://schemas.microsoft.com/wbem/wsman/1/windows/shell/Command</wsa:Action>
+              <wsman:SelectorSet>
+                  <wsman:Selector Name="ShellId">shell_id</wsman:Selector>
+              </wsman:SelectorSet>
+              <wsman:OptionSet>
+                  <wsman:Option Name="WINRS_NOPROFILE">FALSE</wsman:Option>
+                  <wsman:Option Name="WINRS_CODEPAGE">65001</wsman:Option>
+                  <wsman:Option Name="WINRS_CONSOLEMODE_STDIN">TRUE</wsman:Option>
+              </wsman:OptionSet>
+          </s:Header>
+          <s:Body>
+              <wsman:CommandLine>
+                  <wsman:Command>powershell.exe -Command "{command}"</wsman:Command>
+              </wsman:CommandLine>
+          </s:Body>
+      </s:Envelope>'''
+
+      try:
+          print("📡 Sending deployment command to remote server...")
+          soap_request = create_winrm_request(ps_command)
+
+          response = requests.post(
+              url,
+              headers=headers,
+              data=soap_request,
+              verify=False,
+              timeout=300  # 5 minutes timeout
+          )
+
+          if response.status_code == 200:
+              print("✅ Remote deployment command sent successfully")
+              print("📊 Response received from server")
+
+              # Create deployment report
+              report = {
+                  "deployment": {
+                      "timestamp": datetime.now().isoformat(),
+                      "target": f"{host}:{port}",
+                      "user": user,
+                      "registry": registry,
+                      "namespace": namespace,
+                      "version": version,
+                      "status": "success"
+                  },
+                  "pipeline": {
+                      "id": os.environ.get('CI_PIPELINE_ID'),
+                      "commit": os.environ.get('CI_COMMIT_SHA'),
+                      "branch": os.environ.get('CI_COMMIT_REF_NAME')
+                  }
+              }
+
+              with open('deployment-report.json', 'w') as f:
+                  json.dump(report, f, indent=2)
+
+              print("📋 Deployment report created: deployment-report.json")
+
+          else:
+              print(f"❌ Remote deployment failed with status code: {response.status_code}")
+              print(f"Response: {response.text}")
+              sys.exit(1)
+
+      except requests.exceptions.RequestException as e:
+          print(f"❌ Network error during deployment: {e}")
+          sys.exit(1)
+      except Exception as e:
+          print(f"❌ Unexpected error during deployment: {e}")
+          sys.exit(1)
+      EOF
+
+      # Run deployment script
+      python remote_deploy.py
+
+      echo "✅ Remote deployment completed successfully"
+  artifacts:
+    paths:
+      - deployment-report.json
+    expire_in: 1 week
+  rules:
+    - if: $DEPLOY_MODE == "on-demand" && $DEPLOY_TYPE == "remote"
+  when: manual
+  environment:
+    name: production
+    url: http://$WINRM_HOST:3000
+  allow_failure: false

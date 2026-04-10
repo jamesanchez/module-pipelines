@@ -1,0 +1,46 @@
+# ============================================================
+# OFFLINE PACKAGE CREATION PIPELINE TEMPLATE
+# Hidden job template for shared library usage
+# Minimal version - only essential functionality
+# ============================================================
+
+.winrm-offline-package:
+  stage: package
+  image: docker:24.0.6
+  services:
+    - docker:24.0.6-dind
+  variables:
+    DOCKER_DRIVER: overlay2
+    DOCKER_TLS_CERTDIR: "/certs"
+    PACKAGE_NAME: "rl-dashboard-offline-$VERSION_SHORT"
+  tags:
+    - ubuntu-ci-runner-jsg
+  script:
+    - echo "📦 Creating offline deployment package..."
+    - mkdir -p deploy-package/images
+
+    # Pull and save images
+    - docker pull "${DOCKER_IMAGE_BACKEND}:${VERSION_SHORT}"
+    - docker pull "${DOCKER_IMAGE_FRONTEND}:${VERSION_SHORT}"
+    - docker save -o "deploy-package/images/backend-${VERSION_SHORT}.tar" "${DOCKER_IMAGE_BACKEND}:${VERSION_SHORT}"
+    - docker save -o "deploy-package/images/frontend-${VERSION_SHORT}.tar" "${DOCKER_IMAGE_FRONTEND}:${VERSION_SHORT}"
+
+    # Create simple instruction file
+    - echo "# RL Dashboard Offline Package" > deploy-package/DEPLOY.txt
+    - echo "Version: ${VERSION_SHORT}" >> deploy-package/DEPLOY.txt
+    - echo "" >> deploy-package/DEPLOY.txt
+    - echo "Commands to deploy:" >> deploy-package/DEPLOY.txt
+    - echo "1. docker load -i images/backend-${VERSION_SHORT}.tar" >> deploy-package/DEPLOY.txt
+    - echo "2. docker load -i images/frontend-${VERSION_SHORT}.tar" >> deploy-package/DEPLOY.txt
+    - echo "3. docker run -d -p 8000:8000 --name backend ${DOCKER_IMAGE_BACKEND}:${VERSION_SHORT}" >> deploy-package/DEPLOY.txt
+    - echo "4. docker run -d -p 3000:3000 --name frontend --link backend ${DOCKER_IMAGE_FRONTEND}:${VERSION_SHORT}" >> deploy-package/DEPLOY.txt
+    - echo "" >> deploy-package/DEPLOY.txt
+    - echo "Access: http://localhost:3000" >> deploy-package/DEPLOY.txt
+
+    # Create package
+    - tar -czf "${PACKAGE_NAME}.tar.gz" deploy-package/
+    - echo "✅ Package created: ${PACKAGE_NAME}.tar.gz"
+  artifacts:
+    paths:
+      - "${PACKAGE_NAME}.tar.gz"
+    expire_in: 30 days

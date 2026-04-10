@@ -1,0 +1,33 @@
+# Usamos una base ligera de Python
+FROM python:3.11-slim
+
+# Evitar prompts de debconf
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Instalamos dependencias de sistema (solo las necesarias)
+# Agregamos git porque GitLab Runner lo necesita para clonar
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    gcc \
+    git \
+    libc6-dev \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
+# Actualizamos pip e instalamos todas las herramientas de linting
+RUN pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir \
+    pylint \
+    flake8 \
+    black \
+    isort \
+    pytest \
+    pytest-cov \
+    pytest-asyncio \
+    httpx \
+    aiosqlite \
+    freezegun
+
+# Definimos el directorio de trabajo
+WORKDIR /app
+
+CMD ["/bin/bash"]

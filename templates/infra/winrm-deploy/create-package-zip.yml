@@ -1,0 +1,325 @@
+# ============================================================
+# REPOSITORY PACKAGE CREATION PIPELINE
+# Creates complete repository package for deployment
+# ============================================================
+
+create-package-zip:
+  stage: package
+  image: alpine:latest
+  tags:
+    - linux
+  needs:
+    - job: build-backend-image
+    - job: build-frontend-image
+  before_script:
+    - apk add --no-cache zip
+  script:
+    - echo "📦 Creating complete repository package..."
+    - |
+      # Create package structure
+      mkdir -p deploy-package/deploy-tools
+      mkdir -p deploy-package/rl-dashboard
+
+      # Copy entire repository
+      cp -r . deploy-package/rl-dashboard/
+
+      # Remove unnecessary files and directories
+      echo "🧹 Cleaning up package..."
+      rm -rf deploy-package/rl-dashboard/deploy-package
+      rm -rf deploy-package/rl-dashboard/.git
+      find deploy-package/rl-dashboard -name "*.log" -delete
+      find deploy-package/rl-dashboard -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null || true
+      find deploy-package/rl-dashboard -name ".pytest_cache" -type d -exec rm -rf {} + 2>/dev/null || true
+      find deploy-package/rl-dashboard -name "node_modules" -type d -exec rm -rf {} + 2>/dev/null || true
+      find deploy-package/rl-dashboard -name ".coverage" -delete
+      find deploy-package/rl-dashboard -name ".pytest_cache" -delete
+      find deploy-package/rl-dashboard -name "dist" -type d -exec rm -rf {} + 2>/dev/null || true
+
+      # Copy deployment tools if they exist
+      if [[ -d "deploy-tools" ]]; then
+        cp deploy-tools/*.exe deploy-package/deploy-tools/ 2>/dev/null || true
+        cp deploy-tools/*.ps1 deploy-package/deploy-tools/ 2>/dev/null || true
+        cp deploy-tools/*.bat deploy-package/deploy-tools/ 2>/dev/null || true
+      fi
+
+      # Create deployment documentation
+      cat > deploy-package/README.md << 'EOF'
+      # RL Dashboard - Repository Package
+
+      ## Package Information
+      - **Created:** $(date)
+      - **Version:** ${VERSION_SHORT}
+      - **Pipeline ID:** ${CI_PIPELINE_ID}
+      - **Commit:** ${CI_COMMIT_SHORT_SHA}
+
+      ## Contents
+      - **rl-dashboard/**: Complete application source code
+      - **deploy-tools/**: Deployment utilities and scripts
+      - **README.md**: This documentation
+
+      ## Quick Start
+
+      ### Prerequisites
+      - Docker Engine 20.10+
+      - Docker Compose
+      - Node.js 18+ (for local development)
+      - Python 3.11+ (for local development)
+
+      ### Local Development Setup
+      ```bash
+      cd rl-dashboard
+
+      # Backend setup
+      cd backend
+      pip install -r requirements.txt
+      pip install -r requirements-test.txt
+
+      # Frontend setup
+      cd ../frontend
+      npm install
+
+      # Run tests
+      cd ../backend && pytest
+      cd ../frontend && npm test
+      ```
+
+      ### Docker Deployment
+      ```bash
+      cd rl-dashboard
+
+      # Build and run with Docker Compose
+      docker-compose up -d
+
+      # Check status
+      docker-compose ps
+
+      # View logs
+      docker-compose logs -f
+      ```
+
+      ### Production Deployment
+      ```bash
+      # Set production environment
+      export NODE_ENV=production
+
+      # Deploy with compose file
+      docker-compose -f infra/compose/docker-compose.yml up -d
+      ```
+
+      ## Access Points
+      - **Frontend:** http://localhost:3000
+      - **Backend API:** http://localhost:8000
+      - **API Documentation:** http://localhost:8000/docs
+
+      ## Configuration
+      Copy `.env.example` to `.env` and configure:
+      - Database connections
+      - API keys
+      - External service URLs
+      - Security settings
+
+      ## Support
+      - Documentation: `docs/`
+      - Issues: ${CI_PROJECT_URL}/-/issues
+      - Pipeline: ${CI_PIPELINE_URL}
+      EOF
+
+      # Create package manifest
+      cat > deploy-package/package-manifest.json << EOF
+      {
+        "package_type": "repository",
+        "created_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+        "version": "${VERSION_SHORT}",
+        "pipeline": {
+          "id": "${CI_PIPELINE_ID}",
+          "url": "${CI_PIPELINE_URL}",
+          "commit": "${CI_COMMIT_SHA}",
+          "short_sha": "${CI_COMMIT_SHORT_SHA}",
+          "branch": "${CI_COMMIT_REF_NAME}"
+        },
+        "project": {
+          "name": "${CI_PROJECT_NAME}",
+          "url": "${CI_PROJECT_URL}"
+        },
+        "contents": {
+          "rl-dashboard": "Complete application source code",
+          "deploy-tools": "Deployment utilities and scripts"
+        },
+        "requirements": {
+          "docker": "20.10+",
+          "docker_compose": "1.29+",
+          "nodejs": "18+",
+          "python": "3.11+"
+        },
+        "deployment": {
+          "frontend_port": 3000,
+          "backend_port": 8000,
+          "compose_file": "infra/compose/docker-compose.yml"
+        }
+      }
+      EOF
+
+      # Create deployment script
+      cat > deploy-package/deploy.sh << 'EOF'
+      #!/bin/bash
+      set -e
+
+      echo "🚀 RL Dashboard Deployment Script"
+      echo "================================="
+
+      # Check if Docker is running
+      if ! docker info > /dev/null 2>&1; then
+          echo "❌ Docker is not running. Please start Docker and try again."
+          exit 1
+      fi
+
+      # Navigate to application directory
+      cd rl-dashboard
+
+      # Check if .env exists, copy from example if not
+      if [[ ! -f ".env" ]]; then
+          if [[ -f ".env.example" ]]; then
+              cp .env.example .env
+              echo "📝 Created .env from .env.example - please review and update"
+          else
+              echo "⚠️ No .env.example found - creating basic .env"
+              cat > .env << 'ENVEOF'
+      # Basic environment configuration
+      NODE_ENV=production
+      PORT=8000
+      FRONTEND_URL=http://localhost:3000
+      ENVEOF
+          fi
+      fi
+
+      # Check if docker-compose.yml exists
+      if [[ -f "infra/compose/docker-compose.yml" ]]; then
+          COMPOSE_FILE="infra/compose/docker-compose.yml"
+      elif [[ -f "docker-compose.yml" ]]; then
+          COMPOSE_FILE="docker-compose.yml"
+      else
+          echo "❌ No docker-compose.yml found"
+          exit 1
+      fi
+
+      echo "📦 Using compose file: $COMPOSE_FILE"
+
+      # Stop existing services
+      echo "🛑 Stopping existing services..."
+      docker-compose -f $COMPOSE_FILE down || true
+
+      # Build and start services
+      echo "🔧 Building and starting services..."
+      docker-compose -f $COMPOSE_FILE up -d --build
+
+      # Wait for services to be ready
+      echo "⏳ Waiting for services to be ready..."
+      sleep 10
+
+      # Check service status
+      echo "📊 Checking service status..."
+      docker-compose -f $COMPOSE_FILE ps
+
+      echo "✅ Deployment completed successfully!"
+      echo ""
+      echo "🌐 Access Points:"
+      echo "   Frontend: http://localhost:3000"
+      echo "   Backend:  http://localhost:8000"
+      echo ""
+      echo "📋 View logs with: docker-compose -f $COMPOSE_FILE logs -f"
+      EOF
+
+      chmod +x deploy-package/deploy.sh
+
+      # Create Windows deployment script
+      cat > deploy-package/deploy.ps1 << 'EOF'
+      # RL Dashboard Deployment Script (PowerShell)
+      Write-Host "🚀 RL Dashboard Deployment Script" -ForegroundColor Green
+      Write-Host "=================================" -ForegroundColor Green
+
+      # Check if Docker is running
+      try {
+          docker info | Out-Null
+          Write-Host "✅ Docker is running" -ForegroundColor Green
+      }
+      catch {
+          Write-Host "❌ Docker is not running. Please start Docker Desktop and try again." -ForegroundColor Red
+          exit 1
+      }
+
+      # Navigate to application directory
+      Set-Location rl-dashboard
+
+      # Check if .env exists, copy from example if not
+      if (-not (Test-Path ".env")) {
+          if (Test-Path ".env.example") {
+              Copy-Item ".env.example" ".env"
+              Write-Host "📝 Created .env from .env.example - please review and update" -ForegroundColor Yellow
+          }
+          else {
+              Write-Host "⚠️ No .env.example found - creating basic .env" -ForegroundColor Yellow
+              @"
+      # Basic environment configuration
+      NODE_ENV=production
+      PORT=8000
+      FRONTEND_URL=http://localhost:3000
+      "@ | Out-File -FilePath ".env" -Encoding UTF8
+          }
+      }
+
+      # Determine compose file
+      if (Test-Path "infra/compose/docker-compose.yml") {
+          $ComposeFile = "infra/compose/docker-compose.yml"
+      }
+      elseif (Test-Path "docker-compose.yml") {
+          $ComposeFile = "docker-compose.yml"
+      }
+      else {
+          Write-Host "❌ No docker-compose.yml found" -ForegroundColor Red
+          exit 1
+      }
+
+      Write-Host "📦 Using compose file: $ComposeFile" -ForegroundColor Cyan
+
+      # Stop existing services
+      Write-Host "🛑 Stopping existing services..." -ForegroundColor Yellow
+      docker-compose -f $ComposeFile down 2>$null
+
+      # Build and start services
+      Write-Host "🔧 Building and starting services..." -ForegroundColor Yellow
+      docker-compose -f $ComposeFile up -d --build
+
+      # Wait for services to be ready
+      Write-Host "⏳ Waiting for services to be ready..." -ForegroundColor Yellow
+      Start-Sleep -Seconds 10
+
+      # Check service status
+      Write-Host "📊 Checking service status..." -ForegroundColor Cyan
+      docker-compose -f $ComposeFile ps
+
+      Write-Host "✅ Deployment completed successfully!" -ForegroundColor Green
+      Write-Host ""
+      Write-Host "🌐 Access Points:" -ForegroundColor Cyan
+      Write-Host "   Frontend: http://localhost:3000" -ForegroundColor White
+      Write-Host "   Backend:  http://localhost:8000" -ForegroundColor White
+      Write-Host ""
+      Write-Host "📋 View logs with: docker-compose -f $ComposeFile logs -f" -ForegroundColor Gray
+      EOF
+
+      # Create final ZIP package
+      cd deploy-package
+      zip -r "../deploy-package-repo-${VERSION_SHORT}.zip" .
+      cd ..
+
+      echo "✅ Repository package created: deploy-package-repo-${VERSION_SHORT}.zip"
+      echo "📊 Package size: $(du -h deploy-package-repo-${VERSION_SHORT}.zip | cut -f1)"
+      echo "📋 Package contents:"
+      echo "   - Complete source code"
+      echo "   - Deployment scripts (Linux/Windows)"
+      echo "   - Documentation and manifests"
+  artifacts:
+    paths:
+      - deploy-package-repo-*.zip
+    expire_in: 1 month
+  rules:
+    - if: $DEPLOY_MODE == "on-demand" && $DEPLOY_TYPE == "package"

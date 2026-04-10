@@ -1,0 +1,314 @@
+# ============================================================
+# UNIVERSAL LINT PIPELINE TEMPLATE
+# Auto-detects project type and runs appropriate linters
+# Supports: Python, Node.js, Go, Java, Docker, etc.
+# ============================================================
+
+.universal-lint:
+  stage: lint
+  allow_failure: true
+  artifacts:
+    when: always
+    expire_in: 2 days
+  script:
+    - echo "🔍 Universal Lint - Auto-detecting project types..."
+    - echo "📋 Project structure analysis:"
+    - pwd && ls -la
+
+    # Python Detection
+    - |
+      if [ -f "pyproject.toml" ] || [ -f "setup.py" ] || [ -f "requirements.txt" ] || [ -f "Pipfile" ]; then
+        echo "🐍 Python project detected"
+        echo "📦 Installing Python linters..."
+        pip install --upgrade pip
+        pip install pylint flake8 black isort mypy bandit safety
+
+        echo "🔍 Running Python linters..."
+
+        # Pylint
+        if [ -d "src" ] || [ -d "app" ]; then
+          SRC_DIR=$(find . -maxdepth 2 -name "src" -o -name "app" | head -1)
+          echo "✅ Running pylint on $SRC_DIR..."
+          pylint "$SRC_DIR" --exit-zero --output-format=json > pylint-report.json || echo "⚠️ Pylint issues found"
+          pylint "$SRC_DIR" --exit-zero --output-format=text --reports=y > pylint-report.txt || echo "⚠️ Pylint issues found"
+        fi
+
+        # Flake8
+        echo "✅ Running flake8..."
+        flake8 . --output-file=flake8-report.txt || echo "⚠️ Flake8 issues found"
+
+        # Black
+        echo "✅ Running black check..."
+        black --check --diff . > black-report.txt 2>&1 || echo "⚠️ Black formatting issues found"
+
+        # isort
+        echo "✅ Running isort check..."
+        isort --check-only --diff . > isort-report.txt 2>&1 || echo "⚠️ isort issues found"
+
+        # Bandit (Security)
+        echo "🔒 Running bandit security scan..."
+        bandit -r . -f json > bandit-report.json || echo "⚠️ Security issues found"
+
+        # Safety (Dependencies)
+        echo "🔒 Running safety check..."
+        safety check --json > safety-report.json || echo "⚠️ Dependency issues found"
+      fi
+
+    # Node.js Detection
+    - |
+      if [ -f "package.json" ]; then
+        echo "📦 Node.js project detected"
+        echo "📦 Installing Node.js linters..."
+        npm install --no-save eslint prettier @typescript-eslint/parser @typescript-eslint/eslint-plugin eslint-plugin-vue
+
+        echo "🔍 Running Node.js linters..."
+
+        # ESLint
+        if [ -f ".eslintrc.js" ] || [ -f ".eslintrc.json" ] || [ -f "eslint.config.js" ]; then
+          echo "✅ Running ESLint..."
+          npx eslint . --format=json > eslint-report.json || echo "⚠️ ESLint issues found"
+          npx eslint . --format=stylish > eslint-report.txt || echo "⚠️ ESLint issues found"
+        fi
+
+        # Prettier
+        echo "✅ Running Prettier check..."
+        npx prettier --check . > prettier-report.txt 2>&1 || echo "⚠️ Prettier issues found"
+
+        # TypeScript check
+        if [ -f "tsconfig.json" ]; then
+          echo "📘 TypeScript project detected"
+          npm install --no-save typescript
+          npx tsc --noEmit --skipLibCheck > typescript-report.txt 2>&1 || echo "⚠️ TypeScript issues found"
+        fi
+      fi
+
+    # Go Detection
+    - |
+      if [ -f "go.mod" ] || [ -f "main.go" ]; then
+        echo "🐹 Go project detected"
+        echo "📦 Installing Go linters..."
+        go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest
+
+        echo "🔍 Running Go linters..."
+        golangci-lint run --out-format=json > golangci-report.json || echo "⚠️ Go lint issues found"
+        golangci-lint run > golangci-report.txt || echo "⚠️ Go lint issues found"
+      fi
+
+    # Java Detection
+    - |
+      if [ -f "pom.xml" ] || [ -f "build.gradle" ] || [ -f "build.gradle.kts" ]; then
+        echo "☕ Java project detected"
+
+        # Maven
+        if [ -f "pom.xml" ]; then
+          echo "🔍 Running Maven checks..."
+          mvn checkstyle:check > maven-report.txt 2>&1 || echo "⚠️ Maven checkstyle issues found"
+        fi
+
+        # Gradle
+        if [ -f "build.gradle" ] || [ -f "build.gradle.kts" ]; then
+          echo "🔍 Running Gradle checks..."
+          ./gradlew checkstyleMain > gradle-report.txt 2>&1 || echo "⚠️ Gradle checkstyle issues found"
+        fi
+      fi
+
+    # Docker Detection
+    - |
+      if [ -f "Dockerfile" ] || [ -f "docker-compose.yml" ] || [ -f "docker-compose.yaml" ]; then
+        echo "🐳 Docker project detected"
+        echo "📦 Installing Docker linters..."
+        pip install hadolint docker-compose-lint
+
+        echo "🔍 Running Docker linters..."
+
+        # Hadolint for Dockerfile
+        if [ -f "Dockerfile" ]; then
+          hadolint Dockerfile > hadolint-report.txt 2>&1 || echo "⚠️ Dockerfile issues found"
+        fi
+
+        # Docker Compose lint
+        if [ -f "docker-compose.yml" ] || [ -f "docker-compose.yaml" ]; then
+          docker-compose -f docker-compose.yml config > /dev/null 2>&1 || echo "⚠️ Docker Compose issues found"
+        fi
+      fi
+
+    # C/C++ Detection
+    - |
+      if [ -f "Makefile" ] || [ -f "CMakeLists.txt" ] || [ -f "configure.ac" ] || find . -name "*.c" -o -name "*.cpp" -o -name "*.h" -o -name "*.hpp" | grep -q .; then
+        echo "🔧 C/C++ project detected"
+        echo "📦 Installing C/C++ linters..."
+
+        # Install build tools and linters
+        - apt-get update && apt-get install -y build-essential cmake clang-format cppcheck
+
+        echo "🔍 Running C/C++ linters..."
+
+        # Clang-format for code formatting
+        echo "✅ Running clang-format check..."
+        find . -name "*.c" -o -name "*.cpp" -o -name "*.h" -o -name "*.hpp" | head -20 | xargs clang-format --dry-run --Werror > clang-format-report.txt 2>&1 || echo "⚠️ clang-format issues found"
+
+        # Cppcheck for static analysis
+        echo "🔍 Running cppcheck..."
+        if [ -d "src" ] || [ -d "lib" ] || [ -d "source" ]; then
+          SRC_DIRS=$(find . -maxdepth 2 -type d -name "src" -o -name "lib" -o -name "source" | tr '\n' ' ')
+          cppcheck --enable=all --xml --xml-version=2 $SRC_DIRS 2> cppcheck-report.xml || echo "⚠️ Cppcheck issues found"
+          cppcheck --enable=all $SRC_DIRS 2> cppcheck-report.txt || echo "⚠️ Cppcheck issues found"
+        else
+          cppcheck --enable=all . 2> cppcheck-report.txt || echo "⚠️ Cppcheck issues found"
+        fi
+
+        # Flawfinder for security analysis
+        echo "🔒 Running flawfinder security scan..."
+        if command -v flawfinder >/dev/null 2>&1; then
+          flawfinder . --xml > flawfinder-report.xml || echo "⚠️ Flawfinder issues found"
+          flawfinder . > flawfinder-report.txt || echo "⚠️ Flawfinder issues found"
+        else
+          echo "⚠️ flawfinder not available, installing..."
+          pip install flawfinder
+          flawfinder . --xml > flawfinder-report.xml || echo "⚠️ Flawfinder issues found"
+          flawfinder . > flawfinder-report.txt || echo "⚠️ Flawfinder issues found"
+        fi
+
+        # CMake lint if CMakeLists.txt exists
+        if [ -f "CMakeLists.txt" ]; then
+          echo "🔧 Running CMake lint..."
+          pip install cmakelang
+          cmake-lint CMakeLists.txt > cmake-lint-report.txt 2>&1 || echo "⚠️ CMake lint issues found"
+        fi
+      fi
+
+    # YAML Detection
+    - |
+      if find . -name "*.yml" -o -name "*.yaml" | grep -q .; then
+        echo "📄 YAML files detected"
+        echo "📦 Installing YAML linter..."
+        pip install yamllint
+
+        echo "✅ Running YAML lint..."
+        yamllint . --format=json > yamllint-report.json || echo "⚠️ YAML issues found"
+        yamllint . > yamllint-report.txt || echo "⚠️ YAML issues found"
+      fi
+
+    # Summary
+    - echo "📋 Lint Summary:"
+    - ls -la *-report.* 2>/dev/null | wc -l | xargs -I {} echo "  - {} report files generated"
+    - echo "✅ Universal lint completed"
+
+# ============================================================
+# SPECIALIZED LINT TEMPLATES (Can be used individually)
+# ============================================================
+
+.python-lint:
+  stage: lint
+  allow_failure: true
+  image: python:3.11-slim
+  script:
+    - echo "🐍 Python Lint"
+    - pip install --upgrade pip pylint flake8 black isort mypy bandit safety
+    - pylint src --exit-zero --output-format=json > pylint-report.json || echo "⚠️ Pylint issues"
+    - flake8 . --output-file=flake8-report.txt || echo "⚠️ Flake8 issues"
+    - black --check --diff . > black-report.txt 2>&1 || echo "⚠️ Black issues"
+    - isort --check-only --diff . > isort-report.txt 2>&1 || echo "⚠️ isort issues"
+    - bandit -r . -f json > bandit-report.json || echo "⚠️ Security issues"
+    - safety check --json > safety-report.json || echo "⚠️ Dependency issues"
+  artifacts:
+    when: always
+    paths:
+      - pylint-report.*
+      - flake8-report.txt
+      - black-report.txt
+      - isort-report.txt
+      - bandit-report.json
+      - safety-report.json
+    expire_in: 2 days
+
+.nodejs-lint:
+  stage: lint
+  allow_failure: true
+  image: node:18-slim
+  script:
+    - echo "📦 Node.js Lint"
+    - npm install --no-save eslint prettier @typescript-eslint/parser @typescript-eslint/eslint-plugin eslint-plugin-vue
+    - npx eslint . --format=json > eslint-report.json || echo "⚠️ ESLint issues"
+    - npx eslint . --format=stylish > eslint-report.txt || echo "⚠️ ESLint issues"
+    - npx prettier --check . > prettier-report.txt 2>&1 || echo "⚠️ Prettier issues"
+    - if [ -f "tsconfig.json" ]; then npx tsc --noEmit --skipLibCheck > typescript-report.txt 2>&1 || echo "⚠️ TypeScript issues"; fi
+  artifacts:
+    when: always
+    paths:
+      - eslint-report.*
+      - prettier-report.txt
+      - typescript-report.txt
+    expire_in: 2 days
+
+.go-lint:
+  stage: lint
+  allow_failure: true
+  image: golang:1.21-alpine
+  script:
+    - echo "🐹 Go Lint"
+    - go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest
+    - golangci-lint run --out-format=json > golangci-report.json || echo "⚠️ Go lint issues"
+    - golangci-lint run > golangci-report.txt || echo "⚠️ Go lint issues"
+  artifacts:
+    when: always
+    paths:
+      - golangci-report.*
+    expire_in: 2 days
+
+.c-cpp-lint:
+  stage: lint
+  allow_failure: true
+  image: ubuntu:22.04
+  before_script:
+    - apt-get update && apt-get install -y build-essential cmake clang-format cppcheck python3-pip
+    - pip install flawfinder cmakelang
+  script:
+    - echo "🔧 C/C++ Lint"
+
+    # Clang-format
+    - echo "✅ Running clang-format check..."
+    - find . -name "*.c" -o -name "*.cpp" -o -name "*.h" -o -name "*.hpp" | head -20 | xargs clang-format --dry-run --Werror > clang-format-report.txt 2>&1 || echo "⚠️ clang-format issues found"
+
+    # Cppcheck
+    - echo "🔍 Running cppcheck..."
+    - if [ -d "src" ] || [ -d "lib" ] || [ -d "source" ]; then
+        SRC_DIRS=$(find . -maxdepth 2 -type d -name "src" -o -name "lib" -o -name "source" | tr '\n' ' ')
+        cppcheck --enable=all --xml --xml-version=2 $SRC_DIRS 2> cppcheck-report.xml || echo "⚠️ Cppcheck issues found"
+        cppcheck --enable=all $SRC_DIRS 2> cppcheck-report.txt || echo "⚠️ Cppcheck issues found"
+      else
+        cppcheck --enable=all . 2> cppcheck-report.txt || echo "⚠️ Cppcheck issues found"
+      fi
+
+    # Flawfinder
+    - echo "🔒 Running flawfinder security scan..."
+    - flawfinder . --xml > flawfinder-report.xml || echo "⚠️ Flawfinder issues found"
+    - flawfinder . > flawfinder-report.txt || echo "⚠️ Flawfinder issues found"
+
+    # CMake lint
+    - if [ -f "CMakeLists.txt" ]; then
+        echo "🔧 Running CMake lint..."
+        cmake-lint CMakeLists.txt > cmake-lint-report.txt 2>&1 || echo "⚠️ CMake lint issues found"
+      fi
+  artifacts:
+    when: always
+    paths:
+      - clang-format-report.txt
+      - cppcheck-report.*
+      - flawfinder-report.*
+      - cmake-lint-report.txt
+    expire_in: 2 days
+
+.docker-lint:
+  stage: lint
+  allow_failure: true
+  image: hadolint/hadolint:latest-alpine
+  script:
+    - echo "🐳 Docker Lint"
+    - if [ -f "Dockerfile" ]; then hadolint Dockerfile > hadolint-report.txt 2>&1 || echo "⚠️ Dockerfile issues"; fi
+    - if [ -f "docker-compose.yml" ]; then docker-compose -f docker-compose.yml config > /dev/null || echo "⚠️ Docker Compose issues"; fi
+  artifacts:
+    when: always
+    paths:
+      - hadolint-report.txt
+    expire_in: 2 days

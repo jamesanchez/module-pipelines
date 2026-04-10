@@ -1,0 +1,63 @@
+# ============================================================
+# PYTHON BACKEND LINT PIPELINE TEMPLATE
+# Hidden job template for shared library usage
+# ============================================================
+
+.python-backend-lint:
+  stage: lint
+  image: python:3.11-slim
+  tags:
+    - ubuntu-ci-runner-jsg
+  variables:
+    GIT_STRATEGY: clone
+  before_script: []
+  script:
+    - echo "🔍 Setting up Python environment..."
+    - python --version
+    - pip install --upgrade pip==24.3.1
+    - pip install pylint==4.0.4 flake8==6.1.0 black==23.9.1 isort==5.12.0
+
+    # Debug structure
+    - echo "🔍 Debug ==> Current directory structure..."
+    - pwd
+    - ls -la
+
+    # Check backend structure
+    - echo "🔍 Debug ==> Backend directory..."
+    - if [ -d "backend" ]; then echo "✅ Backend directory found"; ls -la backend; else echo "❌ Backend directory not found"; fi
+    - if [ -d "backend/src" ]; then echo "✅ Backend/src found"; ls -la backend/src; else echo "❌ Backend/src not found"; fi
+    - if [ -d "backend/src/app" ]; then echo "✅ Backend/src/app found"; ls -la backend/src/app; else echo "❌ Backend/src/app not found"; fi
+
+    # Install dependencies
+    - if [ -f "backend/pyproject.toml" ]; then echo "📦 Installing backend dependencies..."; cd backend && pip install -e . && cd ..; else echo "⚠️ No pyproject.toml found, skipping installation"; fi
+
+    # Run linting if source exists
+    - echo "🔍 Running Pylint with Quality Gate (Score >= $PYLINT_QUALITY_GATE) and Severity Levels..."
+    - echo "📋 Pylint Configuration -- Enable=$PYLINT_ENABLE, Disable=$PYLINT_DISABLE, QualityGate=$PYLINT_QUALITY_GATE"
+    - if [ -d "backend/src/app" ]; then echo "✅ Running pylint on backend/src/app..."; pylint backend/src/app --exit-zero --output-format=text --reports=y --fail-under=$PYLINT_QUALITY_GATE --disable=$PYLINT_DISABLE --enable=$PYLINT_ENABLE; pylint backend/src/app --exit-zero --output-format=json --disable=$PYLINT_DISABLE --enable=$PYLINT_ENABLE > pylint-report.json || echo "⚠️ Pylint score below $PYLINT_QUALITY_GATE or JSON report failed"; else echo "⚠️ Backend source not found - skipping pylint"; fi
+
+    - echo "🔍 Running Flake8 with Strict Rules..."
+    - if [ -d "backend/src/app" ]; then echo "✅ Running flake8 on backend/src/app..."; flake8 backend/src/app --max-line-length=100 --max-complexity=10 --ignore=E203,W503 --output-file=flake8-report.txt --tee; echo "📊 Flake8 report saved to flake8-report.txt"; else echo "⚠️ Backend source not found - skipping flake8"; fi
+
+    - echo "✨ Running Black check (Strict Formatting)..."
+    - if [ -d "backend/src/app" ]; then echo "✅ Running black check on backend/src/app..."; black --check --diff backend/src/app > black-report.txt 2>&1 || echo "⚠️ Black formatting issues found"; echo "📊 Black report saved to black-report.txt"; else echo "⚠️ Backend source not found - skipping black"; fi
+
+    - echo "✨ Running isort check (Import Organization)..."
+    - if [ -d "backend/src/app" ]; then echo "✅ Running isort check on backend/src/app..."; isort --check-only --diff backend/src/app > isort-report.txt 2>&1 || echo "⚠️ isort issues found"; echo "📊 isort report saved to isort-report.txt"; else echo "⚠️ Backend source not found - skipping isort"; fi
+
+    # Summary
+    - echo "📋 Linting Summary:"
+    - if [ -f "pylint-report.json" ]; then echo "✅ Pylint report ==> pylint-report.json"; else echo "❌ No pylint report"; fi
+    - if [ -f "flake8-report.txt" ]; then echo "✅ Flake8 report ==> flake8-report.txt"; else echo "❌ No flake8 report"; fi
+    - if [ -f "black-report.txt" ]; then echo "✅ Black report ==> black-report.txt"; else echo "❌ No black report"; fi
+    - if [ -f "isort-report.txt" ]; then echo "✅ isort report ==> isort-report.txt"; else echo "❌ No isort report"; fi
+
+  artifacts:
+    when: always
+    paths:
+      - pylint-report.json
+      - flake8-report.txt
+      - black-report.txt
+      - isort-report.txt
+    expire_in: 2 days
+  allow_failure: true

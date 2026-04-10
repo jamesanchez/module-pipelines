@@ -1,0 +1,58 @@
+# ============================================================
+# NODE FRONTEND LINT PIPELINE
+# ============================================================
+
+.node-frontend-lint:
+  stage: lint
+  needs: ["validate"]
+  image: node:18-slim
+  tags:
+    - ubuntu-ci-runner-jsg
+  variables:
+    GIT_STRATEGY: clone
+  before_script: []
+  script:
+    - echo "🔍 Setting up Node.js environment..."
+    - |
+      if [ -d "frontend" ]; then
+        echo "✅ Frontend directory found"
+        cd frontend
+
+        echo "📦 Installing dependencies..."
+        npm install --ignore-scripts --no-audit --no-fund
+        npm install --no-save @eslint/js globals eslint-plugin-vue @typescript-eslint/parser @typescript-eslint/eslint-plugin vue-eslint-parser
+
+        # Inicializamos variable de control de fallos
+        EXIT_CODE=0
+
+        echo "🔍 Running ESLint v9..."
+        # Imprime errores en consola Y guarda en JSON
+        npx eslint . --config eslint.config.js --max-warnings 0 --format stylish --format json --output-file ../eslint-report.json || EXIT_CODE=1
+
+        echo "✨ Running Prettier..."
+        if npx prettier --check . --loglevel=error > ../prettier-report.txt 2>&1; then
+          echo "✅ Prettier: Formatting is correct"
+        else
+          echo "❌ Prettier: Formatting issues found"
+          EXIT_CODE=1
+        fi
+
+        cd ..
+
+        # Si alguno falló, salimos con error al final para subir artefactos primero
+        if [ $EXIT_CODE -ne 0 ]; then
+          echo "⚠️ Linting failed. Check artifacts for details."
+          exit 1
+        fi
+      else
+        echo "❌ Frontend directory not found"
+        exit 1
+      fi
+
+  artifacts:
+    when: always
+    paths:
+      - eslint-report.json
+      - prettier-report.txt
+    expire_in: 2 days
+  allow_failure: true

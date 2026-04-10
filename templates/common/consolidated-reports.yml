@@ -1,0 +1,192 @@
+# ============================================================
+# CONSOLIDATED REPORTS PIPELINE
+# Generates comprehensive HTML reports from all pipeline stages
+# ============================================================
+
+consolidated-reports:
+  stage: consolidated-reports
+  image: alpine:latest
+  tags:
+    - linux
+  needs:
+    - job: backend-lint
+      artifacts: true
+    - job: frontend-lint
+      artifacts: true
+    - job: backend-test
+      artifacts: true
+    - job: frontend-test
+      artifacts: true
+  before_script:
+    - apk add --no-cache python3 py3-pip
+    - pip install jinja2
+  script:
+    - echo "📊 Generating consolidated reports..."
+    - |
+      # Create reports structure
+      mkdir -p reports/{backend,frontend,summary}
+
+      # Process backend reports
+      if [[ -f "pylint-report.json" ]]; then
+        cp pylint-report.json reports/backend/
+        echo "✅ Backend lint report copied"
+      fi
+
+      if [[ -f "backend/test-results.xml" ]]; then
+        cp backend/test-results.xml reports/backend/
+        echo "✅ Backend test results copied"
+      fi
+
+      if [[ -d "backend/htmlcov" ]]; then
+        cp -r backend/htmlcov/* reports/backend/coverage/
+        echo "✅ Backend coverage copied"
+      fi
+
+      # Process frontend reports
+      if [[ -f "eslint-report.json" ]]; then
+        cp eslint-report.json reports/frontend/
+        echo "✅ Frontend lint report copied"
+      fi
+
+      if [[ -f "prettier-report.txt" ]]; then
+        cp prettier-report.txt reports/frontend/
+        echo "✅ Frontend format report copied"
+      fi
+
+      if [[ -d "frontend/coverage" ]]; then
+        cp -r frontend/coverage/* reports/frontend/coverage/
+        echo "✅ Frontend coverage copied"
+      fi
+
+      # Generate HTML summary
+      cat > reports/summary/index.html << 'EOF'
+      <!DOCTYPE html>
+      <html lang="en">
+      <head>
+          <meta charset="UTF-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1.0">
+          <title>RL Dashboard - Pipeline Reports</title>
+          <style>
+              body { font-family: Arial, sans-serif; margin: 20px; background: #f5f5f5; }
+              .container { max-width: 1200px; margin: 0 auto; background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
+              .header { text-align: center; margin-bottom: 30px; padding-bottom: 20px; border-bottom: 2px solid #e0e0e0; }
+              .section { margin: 20px 0; padding: 15px; border: 1px solid #ddd; border-radius: 5px; }
+              .section h2 { color: #333; margin-top: 0; }
+              .status { padding: 5px 10px; border-radius: 3px; color: white; font-weight: bold; }
+              .status.success { background: #28a745; }
+              .status.warning { background: #ffc107; color: #000; }
+              .status.error { background: #dc3545; }
+              .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px; margin: 15px 0; }
+              .metric { background: #f8f9fa; padding: 15px; border-radius: 5px; text-align: center; }
+              .metric-value { font-size: 24px; font-weight: bold; color: #007bff; }
+              .metric-label { font-size: 12px; color: #666; margin-top: 5px; }
+              .links { margin-top: 10px; }
+              .links a { display: inline-block; margin: 5px 10px 5px 0; padding: 8px 15px; background: #007bff; color: white; text-decoration: none; border-radius: 3px; }
+              .links a:hover { background: #0056b3; }
+          </style>
+      </head>
+      <body>
+          <div class="container">
+              <div class="header">
+                  <h1>🚀 RL Dashboard Pipeline Reports</h1>
+                  <p><strong>Generated:</strong> $(date)</p>
+                  <p><strong>Pipeline ID:</strong> ${CI_PIPELINE_ID}</p>
+                  <p><strong>Commit:</strong> ${CI_COMMIT_SHORT_SHA}</p>
+                  <p><strong>Branch:</strong> ${CI_COMMIT_REF_NAME}</p>
+                  <p><strong>Deploy Mode:</strong> ${DEPLOY_MODE:-"ci"}</p>
+                  <p><strong>Deploy Type:</strong> ${DEPLOY_TYPE:-"default"}</p>
+              </div>
+
+              <div class="section">
+                  <h2>📊 Pipeline Summary</h2>
+                  <div class="metrics">
+                      <div class="metric">
+                          <div class="metric-value">✅</div>
+                          <div class="metric-label">Pipeline Status</div>
+                      </div>
+                      <div class="metric">
+                          <div class="metric-value">${CI_PIPELINE_ID}</div>
+                          <div class="metric-label">Pipeline ID</div>
+                      </div>
+                      <div class="metric">
+                          <div class="metric-value">${CI_COMMIT_SHORT_SHA}</div>
+                          <div class="metric-label">Commit SHA</div>
+                      </div>
+                  </div>
+              </div>
+
+              <div class="section">
+                  <h2>🐍 Backend Reports</h2>
+                  <div class="links">
+                      <a href="../backend/pylint-report.json">Pylint Report (JSON)</a>
+                      <a href="../backend/test-results.xml">Test Results (XML)</a>
+                      <a href="../backend/coverage/index.html">Coverage Report</a>
+                  </div>
+              </div>
+
+              <div class="section">
+                  <h2>🎨 Frontend Reports</h2>
+                  <div class="links">
+                      <a href="../frontend/eslint-report.json">ESLint Report (JSON)</a>
+                      <a href="../frontend/prettier-report.txt">Prettier Report</a>
+                      <a href="../frontend/coverage/index.html">Coverage Report</a>
+                  </div>
+              </div>
+
+              <div class="section">
+                  <h2>🔗 Quick Links</h2>
+                  <div class="links">
+                      <a href="${CI_PIPELINE_URL}" target="_blank">Pipeline Details</a>
+                      <a href="${CI_PROJECT_URL}" target="_blank">Project Repository</a>
+                      <a href="${CI_PROJECT_URL}/commit/${CI_COMMIT_SHA}" target="_blank">Commit Details</a>
+                  </div>
+              </div>
+          </div>
+      </body>
+      </html>
+      EOF
+
+      echo "✅ HTML summary report generated"
+
+      # Create report manifest
+      cat > reports/report-manifest.json << EOF
+      {
+        "generated_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+        "pipeline": {
+          "id": "${CI_PIPELINE_ID}",
+          "url": "${CI_PIPELINE_URL}",
+          "commit": "${CI_COMMIT_SHA}",
+          "short_sha": "${CI_COMMIT_SHORT_SHA}",
+          "branch": "${CI_COMMIT_REF_NAME}"
+        },
+        "project": {
+          "name": "${CI_PROJECT_NAME}",
+          "url": "${CI_PROJECT_URL}"
+        },
+        "deploy_mode": "${DEPLOY_MODE:-ci}",
+        "deploy_type": "${DEPLOY_TYPE:-default}",
+        "reports": {
+          "backend": {
+            "pylint": "backend/pylint-report.json",
+            "test_results": "backend/test-results.xml",
+            "coverage": "backend/coverage/"
+          },
+          "frontend": {
+            "eslint": "frontend/eslint-report.json",
+            "prettier": "frontend/prettier-report.txt",
+            "coverage": "frontend/coverage/"
+          },
+          "summary": "summary/index.html"
+        }
+      }
+      EOF
+
+      echo "✅ Report manifest created"
+      echo "📊 All reports consolidated successfully"
+  artifacts:
+    paths:
+      - reports/
+    expire_in: 1 month
+  rules:
+    - if: $DEPLOY_MODE == "ci"
+    - if: $DEPLOY_MODE == "on-demand"

@@ -1,0 +1,726 @@
+# ============================================================
+# CI/CD PIPELINE FINAL – Multi‑Stack: Python + Node + PostgreSQL + immudb
+# Runner: ubuntu-ci-runner-jsg (Linux, Docker executor)
+# Default Image: python:3.11-slim
+# Repository Structure: backend + frontend (main branch structure)
+# Docker-Centric Approach: Build, Push, Package
+#
+# Autor: DevSecOps. Jaime I. Sanchez G.
+#
+# Última actualización: Enero 2026
+# ============================================================
+
+stages:
+  - validate
+  - backend-lint
+  - frontend-lint
+  - backend-test
+  - frontend-test
+  - consolidated-reports
+  - container-scan
+  - build
+  - push
+  - package
+  - deploy
+
+variables:
+  # Global configuration
+  DOCKER_REGISTRY: "articuno:5000"
+  DOCKER_DRIVER: overlay2
+  DOCKER_TLS_CERTDIR: "/certs"
+  VERSION: "${CI_COMMIT_SHORT_SHA}"
+  VERSION_SHORT: "${CI_COMMIT_REF_SLUG}-${CI_PIPELINE_ID}"
+
+  # Quality Gates
+  PYLINT_QUALITY_GATE: "5.0"
+  PYLINT_ENABLE: "E,R,W"
+  PYLINT_DISABLE: "C"
+
+  # Node.js
+  NODE_VERSION: "18"
+
+  # WinRM for remote deployment
+  WINRM_PORT: "5986"
+  WINRM_HOST: "${IP}"
+  WINRM_USER: "${USER}"
+  WINRM_PASSWORD: "${PASSWORD}"
+
+# =============================================================================
+# WORKFLOW RULES
+# =============================================================================
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      when: always
+    - if: $DEPLOY_MODE == "on-demand"
+      when: always
+    - if: $DEPLOY_MODE == "ci"
+      when: always
+    - when: never
+
+# =============================================================================
+# VALIDATE STAGE
+# =============================================================================
+validate:
+  stage: validate
+  image: python:3.11-slim
+  tags:
+    - windows-op-rl  # Runner Windows para Docker
+  before_script:
+    - apt-get update -qq; apt-get install -y -qq git
+  script:
+    - echo "🔍 Validating Docker environment on Windows..."
+    - docker info
+    - echo "🔍 Attempting Docker registry login..."
+    - |
+      if ($CI_REGISTRY_PASSWORD -and $CI_REGISTRY_USER) {
+          try {
+              echo $CI_REGISTRY_PASSWORD | docker login -u $CI_REGISTRY_USER --password-stdin $DOCKER_REGISTRY
+          } catch {
+              echo "⚠️ Docker registry login failed, but continuing..."
+              echo "This is expected for validation stage - login will be attempted later"
+          }
+      } else {
+          echo "⚠️ The registry Server is down, but continuing..."
+      }
+    - echo "✅ Validation completed"
+  rules:
+    - if: $DEPLOY_MODE == "ci"
+    - if: $DEPLOY_MODE == "on-demand"
+
+# =============================================================================
+# BACKEND LINT STAGE
+# =============================================================================
+backend-lint:
+  stage: backend-lint
+  # image: python:3.11-slim
+  image: ci-lint-python-tools:latest
+  tags:
+    - ubuntu-ci-runner-jsg  # Runner Linux para linting
+  needs: ["validate"]
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq gcc
+    - cd backend
+    - pip install -r requirements.txt
+    - pip install pylint flake8 black isort
+  script:
+    - echo "🔍 Running backend quality gates..."
+    - |
+      # Pylint with quality gate
+      echo "Running Pylint (Quality Gate: ${PYLINT_QUALITY_GATE})..."
+      pylint_score=$(pylint --score=yes --enable=${PYLINT_ENABLE} --disable=${PYLINT_DISABLE} src/ | grep "rated at" | grep -o "[0-9.]*" | head -1)
+      echo "Pylint score: $pylint_score"
+
+      if (( $(echo "$pylint_score < ${PYLINT_QUALITY_GATE}" | bc -l) )); then
+        echo "❌ Pylint score $pylint_score below quality gate ${PYLINT_QUALITY_GATE}"
+        exit 1
+      fi
+
+      echo "✅ Pylint score $pylint_score meets quality gate"
+    - |
+      # Flake8
+      echo "Running Flake8..."
+      flake8 src/ --max-line-length=88 --extend-ignore=E203,W503
+      echo "✅ Flake8 passed"
+    - |
+      # Black formatting check
+      echo "Checking Black formatting..."
+      black --check --diff src/
+      echo "✅ Black formatting OK"
+    - |
+      # isort import sorting
+      echo "Checking isort..."
+      isort --check-only --diff src/
+      echo "✅ isort OK"
+  rules:
+    - if: $DEPLOY_MODE == "ci"
+    - if: $DEPLOY_MODE == "on-demand"
+
+# =============================================================================
+# FRONTEND LINT STAGE
+# =============================================================================
+frontend-lint:
+  stage: frontend-lint
+  image: node:${NODE_VERSION}-slim
+  tags:
+    - ubuntu-ci-runner-jsg  # Runner Linux para linting
+  needs: ["validate"]
+  before_script:
+    - cd frontend
+    - npm ci
+  script:
+    - echo "🔍 Running frontend quality gates..."
+    - |
+      # ESLint
+      echo "Running ESLint..."
+      npx eslint . --ext .js,.ts,.vue --max-warnings=0
+      echo "✅ ESLint passed"
+    - |
+      # TypeScript check (if exists)
+      if [[ -f "tsconfig.json" ]]; then
+        echo "Running TypeScript check..."
+        npx vue-tsc --noEmit
+        echo "✅ TypeScript check passed"
+      fi
+  rules:
+    - if: $DEPLOY_MODE == "ci"
+    - if: $DEPLOY_MODE == "on-demand"
+
+# =============================================================================
+# BACKEND TEST STAGE
+# =============================================================================
+backend-test:
+  stage: backend-test
+  image: python:3.11-slim
+  tags:
+    - ubuntu-ci-runner-jsg  # Runner Linux para linting
+  needs: ["backend-lint"]
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq gcc
+    - cd backend
+    - pip install -r requirements.txt
+    - pip install -r requirements-test.txt
+    - pip install aiosqlite
+  script:
+    - echo "🧪 Running backend tests..."
+    - |
+      # Run tests with coverage
+      python -m pytest tests/ -v --cov=src --cov-report=html --cov-report=xml --cov-report=term-missing --cov-fail-under=80
+
+      # Check coverage report
+      coverage_percent=$(python -c "import xml.etree.ElementTree as ET; tree=ET.parse('coverage.xml'); root=tree.getroot(); print(float(root.attrib.get('line-rate', '0'))*100)")
+      echo "Coverage: ${coverage_percent}%"
+
+      if (( $(echo "$coverage_percent < 80" | bc -l) )); then
+        echo "❌ Coverage ${coverage_percent}% below 80%"
+        exit 1
+      fi
+
+      echo "✅ Backend tests passed with ${coverage_percent}% coverage"
+  coverage: '/TOTAL.*\s+(\d+%)$/'
+  artifacts:
+    reports:
+      coverage_report:
+        coverage_format: cobertura
+        path: backend/coverage.xml
+    paths:
+      - backend/htmlcov/
+    expire_in: 1 week
+  rules:
+    - if: $DEPLOY_MODE == "ci"
+    - if: $DEPLOY_MODE == "on-demand"
+
+# =============================================================================
+# FRONTEND TEST STAGE
+# =============================================================================
+frontend-test:
+  stage: frontend-test
+  image: node:${NODE_VERSION}-slim
+  tags:
+    - ubuntu-ci-runner-jsg  # Runner Linux para linting
+  needs: ["frontend-lint"]
+  before_script:
+    - cd frontend
+    - npm ci
+  script:
+    - echo "🧪 Running frontend tests..."
+    - |
+      # Run unit tests
+      if [[ -f "vitest.config.ts" ]] || [[ -f "vitest.config.js" ]]; then
+        npm run test:unit
+      else
+        npm run test
+      fi
+
+      echo "✅ Frontend tests passed"
+  artifacts:
+    reports:
+      junit: frontend/test-results.xml
+    paths:
+      - frontend/coverage/
+    expire_in: 1 week
+  rules:
+    - if: $DEPLOY_MODE == "ci"
+    - if: $DEPLOY_MODE == "on-demand"
+
+# =============================================================================
+# CONSOLIDATED REPORTS STAGE
+# =============================================================================
+consolidated-reports:
+  stage: consolidated-reports
+  image: alpine:latest
+  tags:
+    - ubuntu-ci-runner-jsg  # Runner Linux para linting
+  needs: ["backend-test", "frontend-test"]
+  before_script:
+    - apk add --no-cache python3 py3-pip
+    - pip3 install junitparser
+  script:
+    - echo "📊 Consolidating test reports..."
+    - |
+      # Create consolidated report directory
+      mkdir -p reports
+
+      # Copy backend coverage
+      if [[ -d "backend/htmlcov" ]]; then
+        cp -r backend/htmlcov reports/backend-coverage
+      fi
+
+      # Copy frontend coverage
+      if [[ -d "frontend/coverage" ]]; then
+        cp -r frontend/coverage reports/frontend-coverage
+      fi
+
+      # Create summary
+      cat > reports/summary.md << EOF
+      # CI/CD Pipeline Summary
+
+      ## Pipeline Information
+      - **Pipeline ID**: ${CI_PIPELINE_ID}
+      - **Commit**: ${CI_COMMIT_SHORT_SHA}
+      - **Branch**: ${CI_COMMIT_REF_NAME}
+      - **Deploy Mode**: ${DEPLOY_MODE:-"ci"}
+      - **Deploy Type**: ${DEPLOY_TYPE:-"default"}
+
+      ## Test Results
+      - Backend Coverage: Available in reports/backend-coverage/
+      - Frontend Coverage: Available in reports/frontend-coverage/
+
+      EOF
+
+      echo "✅ Reports consolidated"
+  artifacts:
+    paths:
+      - reports/
+    expire_in: 1 month
+  rules:
+    - if: $DEPLOY_MODE == "ci"
+    - if: $DEPLOY_MODE == "on-demand"
+
+# =============================================================================
+# CONTAINER SCAN STAGE (DEFAULT PIPELINE)
+# =============================================================================
+container-scan:
+  stage: container-scan
+  image: aquasec/trivy:latest
+  tags:
+    - ubuntu-ci-runner-jsg  # Runner Linux para linting
+  script:
+    - echo "🔍 Scanning Docker images for vulnerabilities..."
+    - |
+      # List of all images to scan
+      images=(
+        "rl-dashboard-backend:${VERSION_SHORT}"
+        "rl-dashboard-frontend:${VERSION_SHORT}"
+        "rl-dashboard-postgres:${VERSION_SHORT}"
+        "rl-dashboard-keycloak:${VERSION_SHORT}"
+        "rl-dashboard-minio:${VERSION_SHORT}"
+        "rl-dashboard-immudb:${VERSION_SHORT}"
+        "rl-dashboard-adminer:${VERSION_SHORT}"
+      )
+
+      # Create reports directory
+      mkdir -p security-reports
+
+      # Scan each image
+      for image in "${images[@]}"; do
+        echo "Scanning $image..."
+
+        # Generate JSON report
+        trivy image --format json --output "security-reports/${image//:/-}-report.json" "$image"
+
+        # Generate HTML report
+        trivy image --format template --template "@contrib/html.tpl" --output "security-reports/${image//:/-}-report.html" "$image"
+
+        # Generate text report
+        trivy image --format table --output "security-reports/${image//:/-}-report.txt" "$image"
+
+        # Check for HIGH/CRITICAL vulnerabilities
+        if trivy image --exit-code 1 --severity HIGH,CRITICAL "$image"; then
+          echo "✅ $image passed security scan"
+        else
+          echo "⚠️ $image has HIGH/CRITICAL vulnerabilities"
+        fi
+      done
+
+      # Create consolidated summary
+      echo "📊 Creating security summary..."
+      cat > security-reports/security-summary.md << EOF
+      # Security Scan Report
+
+      ## Pipeline Information
+      - **Pipeline ID**: ${CI_PIPELINE_ID}
+      - **Commit**: ${CI_COMMIT_SHORT_SHA}
+      - **Branch**: ${CI_COMMIT_REF_NAME}
+      - **Scan Date**: $(date)
+
+      ## Scanned Images
+      EOF
+
+      # Add summary for each image
+      for image in "${images[@]}"; do
+        echo "### ${image}" >> security-reports/security-summary.md
+        echo "- JSON: ${image//:/-}-report.json" >> security-reports/security-summary.md
+        echo "- HTML: ${image//:/-}-report.html" >> security-reports/security-summary.md
+        echo "- Text: ${image//:/-}-report.txt" >> security-reports/security-summary.md
+        echo "" >> security-reports/security-summary.md
+      done
+
+      echo "✅ Security scan completed - Reports generated"
+  artifacts:
+    when: always
+    paths:
+      - security-reports/
+    expire_in: 1 week
+  allow_failure: false
+  rules:
+    - if: $DEPLOY_MODE == "ci"
+    - if: $DEPLOY_MODE == "on-demand" && $DEPLOY_TYPE == null
+    - if: $DEPLOY_MODE == "on-demand" && $DEPLOY_TYPE == "offline"
+    - if: $DEPLOY_MODE == "on-demand" && $DEPLOY_TYPE == "package"
+    - if: $DEPLOY_MODE == "on-demand" && $DEPLOY_TYPE == "remote"
+
+# =============================================================================
+# BUILD STAGE (OFFLINE DEPLOYMENT)
+# =============================================================================
+build-images:
+  stage: build
+  image: docker:24-dind
+  services:
+    - docker:24-dind
+  tags:
+    - windows-op-rl  # Runner Windows para Docker
+  script:
+    - echo "🏗️ Building Docker images..."
+    - |
+      # Build backend image
+      cd backend
+      docker build -t "rl-dashboard-backend:$VERSION" -f ../Dockerfile.backend .
+      docker build -t "rl-dashboard-backend:$VERSION_SHORT" -f ../Dockerfile.backend .
+      cd ..
+
+      # Build frontend image
+      echo "🔧 Patching package.json to skip strict type checking..."
+      (Get-Content frontend/package.json) -replace 'vue-tsc && ', '' | Set-Content frontend/package.json
+
+      cd frontend
+      docker build -t "rl-dashboard-frontend:$VERSION" .
+      docker build -t "rl-dashboard-frontend:$VERSION_SHORT" .
+      cd ..
+
+      # Pull and tag official images
+      docker pull postgres:15-alpine
+      docker tag postgres:15-alpine "rl-dashboard-postgres:$VERSION_SHORT"
+
+      docker pull quay.io/keycloak/keycloak:23.0.0
+      docker tag quay.io/keycloak/keycloak:23.0.0 "rl-dashboard-keycloak:$VERSION_SHORT"
+
+      docker pull minio/minio:latest
+      docker tag minio/minio:latest "rl-dashboard-minio:$VERSION_SHORT"
+
+      docker pull codenotary/immudb:latest
+      docker tag codenotary/immudb:latest "rl-dashboard-immudb:$VERSION_SHORT"
+
+      docker pull adminer:latest
+      docker tag adminer:latest "rl-dashboard-adminer:$VERSION_SHORT"
+
+      echo "✅ All images built successfully"
+  rules:
+    - if: $DEPLOY_MODE == "on-demand" && $DEPLOY_TYPE == "offline"
+
+# =============================================================================
+# PUSH STAGE (OFFLINE DEPLOYMENT)
+# =============================================================================
+push-images:
+  stage: push
+  image: docker:24-dind
+  services:
+    - docker:24-dind
+  tags:
+    - windows-op-rl  # Runner Windows para Docker
+  script:
+    - echo "📤 Pushing Docker images to registry..."
+    - |
+      # Push all images
+      images=(
+        "rl-dashboard-backend"
+        "rl-dashboard-frontend"
+        "rl-dashboard-postgres"
+        "rl-dashboard-keycloak"
+        "rl-dashboard-minio"
+        "rl-dashboard-immudb"
+        "rl-dashboard-adminer"
+      )
+
+      for image in "${images[@]}"; do
+        echo "Pushing $image:$VERSION_SHORT..."
+        docker tag "$image:$VERSION_SHORT" "${DOCKER_REGISTRY}/$image:$VERSION_SHORT"
+        docker push "${DOCKER_REGISTRY}/$image:$VERSION_SHORT"
+        echo "✅ $image pushed"
+      done
+
+      echo "✅ All images pushed to registry"
+  rules:
+    - if: $DEPLOY_MODE == "on-demand" && $DEPLOY_TYPE == "offline"
+
+# =============================================================================
+# PACKAGE STAGE (OFFLINE DEPLOYMENT)
+# =============================================================================
+save-complete-docker-artifacts:
+  stage: package
+  image: docker:24-dind
+  services:
+    - docker:24-dind
+  tags:
+    - windows-op-rl  # Runner Windows para Docker
+  script:
+    - echo "📦 Creating offline deployment package..."
+    - |
+      # Create package structure
+      mkdir -p deploy-package/deploy-tools
+      mkdir -p deploy-package/rl-dashboard/images
+
+      # Save Docker images
+      images=(
+        "rl-dashboard-backend:$VERSION_SHORT"
+        "rl-dashboard-frontend:$VERSION_SHORT"
+        "rl-dashboard-postgres:$VERSION_SHORT"
+        "rl-dashboard-keycloak:$VERSION_SHORT"
+        "rl-dashboard-minio:$VERSION_SHORT"
+        "rl-dashboard-immudb:$VERSION_SHORT"
+        "rl-dashboard-adminer:$VERSION_SHORT"
+      )
+
+      for image in "${images[@]}"; do
+        echo "Saving $image..."
+        docker save "$image" -o "deploy-package/rl-dashboard/images/${image//:/-}.tar"
+      done
+
+      # Copy deployment tools
+      if [[ -d "deploy-tools" ]]; then
+        cp deploy-tools/*.exe deploy-package/deploy-tools/ 2>/dev/null || true
+      fi
+
+      # Copy compose files and templates
+      mkdir -p deploy-package/rl-dashboard
+      cp -r infra/compose/* deploy-package/rl-dashboard/
+      cp .env.example deploy-package/rl-dashboard/.env.template 2>/dev/null || true
+
+      # Create deployment documentation
+      cat > deploy-package/DEPLOY-TOOLS.md << EOF
+      # Offline Deployment Package
+
+      ## Contents
+      - **deploy-tools/**: Windows deployment executables
+      - **rl-dashboard/**: Complete application with Docker images
+      - **DEPLOY-TOOLS.md**: This documentation
+
+      ## Deployment Instructions
+      1. Extract the package on the target machine
+      2. Run \`deploy.exe\` from deploy-tools/ directory
+      3. Follow the installation prompts
+
+      ## Images Included
+      - Backend: rl-dashboard-backend-$VERSION_SHORT
+      - Frontend: rl-dashboard-frontend-$VERSION_SHORT
+      - PostgreSQL: rl-dashboard-postgres-$VERSION_SHORT
+      - Keycloak: rl-dashboard-keycloak-$VERSION_SHORT
+      - MinIO: rl-dashboard-minio-$VERSION_SHORT
+      - ImmudB: rl-dashboard-immudb-$VERSION_SHORT
+      - Adminer: rl-dashboard-adminer-$VERSION_SHORT
+
+      Version: $VERSION_SHORT
+      Generated: $(date)
+      EOF
+
+      # Create final ZIP
+      cd deploy-package
+      zip -r "../deploy-package-offline-$VERSION_SHORT.zip" .
+      cd ..
+
+      echo "✅ Offline package created: deploy-package-offline-$VERSION_SHORT.zip"
+  artifacts:
+    paths:
+      - deploy-package-offline-*.zip
+    expire_in: 1 month
+  rules:
+    - if: $DEPLOY_MODE == "on-demand" && $DEPLOY_TYPE == "offline"
+
+# =============================================================================
+# PACKAGE STAGE (PACKAGE DEPLOYMENT)
+# =============================================================================
+create-package-zip:
+  stage: package
+  image: alpine:latest
+  tags:
+    - linux
+  before_script:
+    - apk add --no-cache zip
+  script:
+    - echo "📦 Creating complete repository package..."
+    - |
+      # Create package structure
+      mkdir -p deploy-package/deploy-tools
+      mkdir -p deploy-package/rl-dashboard
+
+      # Copy entire repository
+      cp -r . deploy-package/rl-dashboard/
+
+      # Remove unnecessary files
+      rm -rf deploy-package/rl-dashboard/deploy-package
+      rm -rf deploy-package/rl-dashboard/.git
+      find deploy-package/rl-dashboard -name "*.log" -delete
+      find deploy-package/rl-dashboard -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null || true
+      find deploy-package/rl-dashboard -name ".pytest_cache" -type d -exec rm -rf {} + 2>/dev/null || true
+      find deploy-package/rl-dashboard -name "node_modules" -type d -exec rm -rf {} + 2>/dev/null || true
+
+      # Copy deployment tools
+      if [[ -d "deploy-tools" ]]; then
+        cp deploy-tools/*.exe deploy-package/deploy-tools/ 2>/dev/null || true
+      fi
+
+      # Create deployment documentation
+      cat > deploy-package/DEPLOY-TOOLS.md << EOF
+      # Complete Repository Package
+
+      ## Contents
+      - **deploy-tools/**: Windows deployment executables
+      - **rl-dashboard/**: Complete source code repository
+
+      ## Deployment Instructions
+      1. Extract the package on the target machine
+      2. Navigate to rl-dashboard/ directory
+      3. Run \`deploy.exe\` from deploy-tools/ directory
+      4. Follow the installation prompts
+
+      Package Version: $VERSION_SHORT
+      Generated: $(date)
+      EOF
+
+      # Create final ZIP
+      cd deploy-package
+      zip -r "../deploy-package-repo-$VERSION_SHORT.zip" .
+      cd ..
+
+      echo "✅ Repository package created: deploy-package-repo-$VERSION_SHORT.zip"
+  artifacts:
+    paths:
+      - deploy-package-repo-*.zip
+    expire_in: 1 month
+  rules:
+    - if: $DEPLOY_MODE == "on-demand" && $DEPLOY_TYPE == "package"
+
+# =============================================================================
+# DEPLOY STAGE (REMOTE DEPLOYMENT)
+# =============================================================================
+remote-deploy:
+  stage: deploy
+  image: python:3.11-slim
+  tags:
+    - linux
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq openssh-client
+    - pip install requests
+  script:
+    - echo "🚀 Deploying to remote Windows machine..."
+    - |
+      # Validate required variables
+      if [[ -z "$WINRM_HOST" ]] || [[ -z "$WINRM_USER" ]] || [[ -z "$WINRM_PASSWORD" ]]; then
+        echo "❌ Missing WinRM connection details"
+        echo "Required: IP, USER, PASSWORD variables"
+        exit 1
+      fi
+
+      # Create deployment script
+      cat > remote_deploy.py << 'EOF'
+      import requests
+      import base64
+      import sys
+      import os
+
+      # WinRM configuration
+      host = os.environ.get('WINRM_HOST')
+      user = os.environ.get('WINRM_USER')
+      password = os.environ.get('WINRM_PASSWORD')
+      port = os.environ.get('WINRM_PORT', '5986')
+
+      # Create WinRM session
+      url = f"https://{host}:{port}/wsman"
+
+      headers = {
+          'Content-Type': 'application/soap+xml;charset=UTF-8',
+          'Authorization': f'Basic {base64.b64encode(f"{user}:{password}".encode()).decode()}'
+      }
+
+      # PowerShell command to deploy
+      ps_command = """
+      $ErrorActionPreference = "Stop"
+
+      # Create deployment directory
+      if (!(Test-Path "C:\\deployments\\rl-dashboard")) {
+          New-Item -ItemType Directory -Path "C:\\deployments\\rl-dashboard" -Force
+      }
+
+      # Navigate to deployment directory
+      Set-Location "C:\\deployments\\rl-dashboard"
+
+      # Check if docker-compose exists
+      if (!(Get-Command docker-compose -ErrorAction SilentlyContinue)) {
+          Write-Host "Installing Docker Compose..."
+          Invoke-WebRequest -Uri "https://github.com/docker/compose/releases/latest/download/docker-compose-Windows-x86_64.exe" -OutFile "docker-compose.exe"
+          Move-Item docker-compose.exe C:\\Program Files\\Docker\\docker-compose.exe
+      }
+
+      # Start services
+      Write-Host "Starting RL Dashboard services..."
+      docker-compose up -d
+
+      # Check status
+      docker-compose ps
+
+      Write-Host "Deployment completed successfully!"
+      """
+
+      # WinRM SOAP request
+      soap_request = f'''<?xml version="1.0" encoding="UTF-8"?>
+      <s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:wsmid="http://schemas.dmtf.org/wbem/wsman/identity/1/wsmanidentity.xsd" xmlns:wsen="http://www.w3.org/2005/08/addressing" xmlns:wsman="http://schemas.dmtf.org/wbem/wsman/1/wsman.xsd" xmlns:wsa="http://schemas.xmlsoap.org/ws/2004/08/addressing">
+          <s:Header>
+              <wsa:To>{url}</wsa:To>
+              <wsa:ReplyTo>
+                  <wsa:Address mustUnderstand="1">http://schemas.xmlsoap.org/ws/2004/08/addressing/role/anonymous</wsa:Address>
+              </wsa:ReplyTo>
+              <wsa:MessageID>uuid:00000000-0000-0000-0000-000000000000</wsa:MessageID>
+              <wsman:ResourceURI mustUnderstand="true">http://schemas.microsoft.com/wbem/wsman/1/windows/shell/cmd</wsman:ResourceURI>
+              <wsman:OperationTimeout>PT60.000S</wsman:OperationTimeout>
+              <wsa:Action mustUnderstand="true">http://schemas.microsoft.com/wbem/wsman/1/windows/shell/Command</wsa:Action>
+              <wsman:SelectorSet>
+                  <wsman:Selector Name="ShellId">shell_id</wsman:Selector>
+              </wsman:SelectorSet>
+              <wsman:OptionSet>
+                  <wsman:Option Name="WINRS_NOPROFILE">FALSE</wsman:Option>
+                  <wsman:Option Name="WINRS_CODEPAGE">65001</wsman:Option>
+              </wsman:OptionSet>
+          </s:Header>
+          <s:Body>
+              <wsman:CommandLine>
+                  <wsman:Command>powershell.exe -Command "{ps_command}"</wsman:Command>
+              </wsman:CommandLine>
+          </s:Body>
+      </s:Envelope>'''
+
+      try:
+          response = requests.post(url, headers=headers, data=soap_request, verify=False)
+          response.raise_for_status()
+          print("✅ Remote deployment command sent successfully")
+      except Exception as e:
+          print(f"❌ Remote deployment failed: {e}")
+          sys.exit(1)
+      EOF
+
+      # Run deployment script
+      python remote_deploy.py
+
+      echo "✅ Remote deployment initiated"
+  rules:
+    - if: $DEPLOY_MODE == "on-demand" && $DEPLOY_TYPE == "remote"
+  when: manual

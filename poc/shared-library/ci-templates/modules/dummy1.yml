@@ -1,0 +1,43 @@
+# Dummy Module 1 - Basic Validation
+# Módulo dummy que realiza validaciones básicas
+
+variables:
+  DUMMY1_ENABLED: "true"
+
+# Configuración para runners Linux
+.linux_runner:
+  tags:
+    - ubuntu-ci-runner-jsg
+
+.dummy1_template:
+  extends: .linux_runner
+  stage: validate
+  image: alpine:latest
+  before_script:
+    - |
+      function dummy1_check() {
+        echo "🟢 Dummy1: Basic validation started"
+        echo "📋 Checking project structure..."
+
+        # Simulación de validación básica
+        if [ -f "README.md" ]; then
+          echo "✅ README.md found"
+        else
+          echo "⚠️  README.md not found"
+        fi
+
+        echo "🔍 Validating file names..."
+        find . -name "*.yml" -o -name "*.yaml" | head -5
+        echo "✅ Dummy1 validation completed"
+        return 0
+      }
+  script:
+    - dummy1_check
+  rules:
+    - if: $DUMMY1_ENABLED == "true"
+  timeout: 5m
+
+dummy1_basic_validation:
+  extends: .dummy1_template
+  variables:
+    VALIDATION_TYPE: "basic"

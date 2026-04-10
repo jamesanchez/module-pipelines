@@ -1,0 +1,32 @@
+# RL Dashboard - Offline Deployment Package
+
+## Version: ${VERSION_SHORT}
+## Created: $(date)
+
+## Quick Start
+
+### Windows (PowerShell):
+```powershell
+.\deploy.ps1
+```
+
+### Linux/Mac:
+```bash
+chmod +x load-images.sh
+./load-images.sh
+docker-compose up -d
+```
+
+## Access
+- Frontend: http://localhost:3000
+- Backend API: http://localhost:8000
+
+## Included Images
+- Backend: ${DOCKER_IMAGE_BACKEND}:${VERSION_SHORT}
+- Frontend: ${DOCKER_IMAGE_FRONTEND}:${VERSION_SHORT}
+
+## Requirements
+- Docker Engine
+- Docker Compose
+- At least 2GB RAM
+- At least 5GB disk space

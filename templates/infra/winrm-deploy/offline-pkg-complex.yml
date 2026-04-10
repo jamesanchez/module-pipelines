@@ -1,0 +1,144 @@
+# ============================================================
+# OFFLINE PACKAGE CREATION PIPELINE TEMPLATE
+# Hidden job template for shared library usage
+# Creates complete offline deployment package using templates
+# ============================================================
+
+.winrm-offline-package:
+  stage: package
+  image: docker:24.0.6
+  services:
+    - docker:24.0.6-dind
+  variables:
+    DOCKER_DRIVER: overlay2
+    DOCKER_TLS_CERTDIR: "/certs"
+    PACKAGE_NAME: "rl-dashboard-offline-$VERSION_SHORT"
+  tags:
+    - ubuntu-ci-runner-jsg
+  script:
+    - echo "📦 Creating complete offline deployment package..."
+    - mkdir -p artifacts
+    - mkdir -p deploy-package/images
+
+    # Pull and save all images
+    - echo "📥 Pulling images for offline package..."
+    - docker pull "${DOCKER_IMAGE_BACKEND}:${VERSION_SHORT}"
+    - docker pull "${DOCKER_IMAGE_FRONTEND}:${VERSION_SHORT}"
+
+    - echo "💾 Saving images to tar files..."
+    - docker save -o "artifacts/backend-${VERSION_SHORT}.tar" "${DOCKER_IMAGE_BACKEND}:${VERSION_SHORT}"
+    - docker save -o "artifacts/frontend-${VERSION_SHORT}.tar" "${DOCKER_IMAGE_FRONTEND}:${VERSION_SHORT}"
+
+    # Copy images to deploy package
+    - cp artifacts/*.tar deploy-package/images/
+
+    # Copy and process template files
+    - echo "📋 Copying template files..."
+    - echo "Current directory ==> $(pwd)"
+    - echo "Listing files:"
+    - ls -la
+
+    # Create template files directly in the script
+    - echo "📝 Creating docker-compose.yml..."
+    - cat > deploy-package/docker-compose.yml << 'EOF'
+    version: "3.8"
+    services:
+      backend:
+        image: PLACEHOLDER_BACKEND_IMAGE
+        container_name: rl-dashboard-backend
+        ports:
+          - "8000:8000"
+        environment:
+          - NODE_ENV=production
+        restart: unless-stopped
+      frontend:
+        image: PLACEHOLDER_FRONTEND_IMAGE
+        container_name: rl-dashboard-frontend
+        ports:
+          - "3000:3000"
+        depends_on:
+          - backend
+        restart: unless-stopped
+    EOF
+
+    - echo "📝 Creating load-images.sh..."
+    - cat > deploy-package/load-images.sh << 'EOF'
+    #!/bin/bash
+    echo "📥 Loading Docker images..."
+    docker load -i images/backend-PLACEHOLDER_VERSION.tar
+    docker load -i images/frontend-PLACEHOLDER_VERSION.tar
+    echo "✅ Images loaded successfully"
+    EOF
+
+    - echo "📝 Creating deploy.ps1..."
+    - cat > deploy-package/deploy.ps1 << 'EOF'
+    param(
+        [string]$Version = "PLACEHOLDER_VERSION"
+    )
+    Write-Host "🚀 Starting RL Dashboard deployment..."
+    Write-Host "Version:$Version"
+    Write-Host "📥 Loading Docker images..."
+    docker load -i images/backend-$Version.tar
+    docker load -i images/frontend-$Version.tar
+    Write-Host "🔄 Starting services..."
+    docker-compose down
+    docker-compose up -d
+    Write-Host "✅ Deployment completed"
+    Write-Host "🌐 Dashboard available at:http://localhost:3000"
+    EOF
+
+    - echo "📝 Creating README.md..."
+    - cat > deploy-package/README.md << 'EOF'
+    # RL Dashboard - Offline Deployment Package
+    ## Version: PLACEHOLDER_VERSION
+    ## Created: PLACEHOLDER_DATE
+    ## Quick Start
+    ### Windows (PowerShell):
+    ```powershell
+    .\deploy.ps1
+    ```
+    ### Linux/Mac:
+    ```bash
+    chmod +x load-images.sh
+    ./load-images.sh
+    docker-compose up -d
+    ```
+    ## Access
+    - Frontend: http://localhost:3000
+    - Backend API: http://localhost:8000
+    ## Included Images
+    - Backend: PLACEHOLDER_BACKEND_IMAGE
+    - Frontend: PLACEHOLDER_FRONTEND_IMAGE
+    ## Requirements
+    - Docker Engine
+    - Docker Compose
+    - At least 2GB RAM
+    - At least 5GB disk space
+    EOF
+
+    # Substitute variables in template files
+    - echo "🔄 Substituting variables..."
+    - sed -i "s/PLACEHOLDER_BACKEND_IMAGE/${DOCKER_IMAGE_BACKEND}/g" deploy-package/docker-compose.yml
+    - sed -i "s/PLACEHOLDER_FRONTEND_IMAGE/${DOCKER_IMAGE_FRONTEND}/g" deploy-package/docker-compose.yml
+    - sed -i "s/PLACEHOLDER_VERSION/${VERSION_SHORT}/g" deploy-package/docker-compose.yml
+
+    - sed -i "s/PLACEHOLDER_VERSION/${VERSION_SHORT}/g" deploy-package/load-images.sh
+    - sed -i "s/PLACEHOLDER_VERSION/${VERSION_SHORT}/g" deploy-package/deploy.ps1
+
+    - sed -i "s/PLACEHOLDER_VERSION/${VERSION_SHORT}/g" deploy-package/README.md
+    - sed -i "s/PLACEHOLDER_BACKEND_IMAGE/${DOCKER_IMAGE_BACKEND}/g" deploy-package/README.md
+    - sed -i "s/PLACEHOLDER_FRONTEND_IMAGE/${DOCKER_IMAGE_FRONTEND}/g" deploy-package/README.md
+    - sed -i "s/PLACEHOLDER_DATE/$(date)/g" deploy-package/README.md
+
+    # Make scripts executable
+    - chmod +x deploy-package/load-images.sh
+
+    # Create final package
+    - tar -czf "${PACKAGE_NAME}.tar.gz" deploy-package/
+
+    - echo "✅ Offline package created:${PACKAGE_NAME}.tar.gz"
+    - echo "📊 Package size:$(du -h ${PACKAGE_NAME}.tar.gz | cut -f1)"
+  artifacts:
+    paths:
+      - "${PACKAGE_NAME}.tar.gz"
+    expire_in: 30 days

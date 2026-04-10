@@ -1,0 +1,96 @@
+# ============================================================
+# JIRA VALIDATION MODULE
+# ============================================================
+# Este módulo se encarga de validar y actualizar tickets de JIRA
+# Solo se ejecuta en modo CI normal (Push/Merge Request), NO en ON-DEMAND
+
+variables:
+  GIT_STRATEGY: clone
+
+validate-sensia-flow:
+  stage: validate
+  image: python:3.11-slim
+  tags:
+    - ubuntu-ci-runner-jsg
+  rules:
+    # Ejecutar en CI normal (controlado por el include principal)
+    - if: '$CI_COMMIT_BRANCH != "main"'
+  variables:
+    JIRA_URL: "https://redlook.atlassian.net"
+    JIRA_USER: "gitlab-bot"
+    SENSIA_FLOW_ENABLED: "true"
+  before_script:
+    - apt-get update && apt-get install -y git curl jq
+    - pip install requests python-gitlab
+    # Descargar scripts de validación
+    # 2. Clonar el repositorio de scripts centralizados
+    - echo "🔄 Clonando module-pipelines desde el servidor interno..."
+    - rm -rf "../module-pipelines"
+    # Usamos el token de job para autenticar contra tu GitLab interno
+    - git config --global user.name  "gitlab-bot"
+    - git config --global user.email "gitlab-bot@gitlab.local"
+    # Debug: Imprimir variables de GitLab
+    - echo "🔍 Debug GitLab Variables:"
+    - echo "CI_SERVER_HOST = $CI_SERVER_HOST"
+    - echo "CI_PROJECT_PATH = devops/module-pipelines"
+    - echo "REPO_URL = https://oauth2:${REPO_PUSH_TOKEN}@${CI_SERVER_HOST}/devops/module-pipelines.git"
+
+    # Autenticación universal (sintaxis Bash/Linux)
+    - export REPO_URL="https://oauth2:${REPO_PUSH_TOKEN}@${CI_SERVER_HOST}/devops/module-pipelines.git"
+
+    # Usar URL universal configurada (sintaxis Bash/Linux)
+    - git clone $REPO_URL "../module-pipelines"
+  script:
+    - |
+      echo "🤖 Jira Pipeline Integration - COMMIT EVENT"
+      echo "📅 Timestamp: $(date '+%Y-%m-%d %H:%M:%S')"
+      echo "🔍 Processing commit: $CI_COMMIT_MESSAGE"
+      
+      # Debug: Verificar variables disponibles
+      echo "🔍 Debug GitLab Variables:"
+      echo "CI_COMMIT_AUTHOR_NAME = $CI_COMMIT_AUTHOR_NAME"
+      echo "CI_COMMIT_AUTHOR_EMAIL = $CI_COMMIT_AUTHOR_EMAIL"
+      echo "CI_COMMIT_USERNAME = $CI_COMMIT_USERNAME"
+      echo "CI_PIPELINE_CREATED_AT = $CI_PIPELINE_CREATED_AT"
+      echo "CI_COMMIT_AUTHOR = $CI_COMMIT_AUTHOR"
+      echo "GITLAB_USER_NAME = $GITLAB_USER_NAME"
+      echo "GITLAB_USER_EMAIL = $GITLAB_USER_EMAIL"
+      
+      # Extraer nombre del autor desde CI_COMMIT_AUTHOR (formato: "Nombre <email>")
+      AUTHOR_NAME=$(echo "$CI_COMMIT_AUTHOR" | sed 's/ <.*//')
+      echo "AUTHOR_NAME_EXTRAIDO = $AUTHOR_NAME"
+      
+      # Ejecutar script de Jira para commits
+      python ../module-pipelines/scripts/jira-manage-tickets/jira_pipeline_workflow.py commit "$CI_COMMIT_MESSAGE" --author "$AUTHOR_NAME" --email "$GITLAB_USER_EMAIL" --username "$GITLAB_USER_NAME" --timestamp "$CI_PIPELINE_CREATED_AT"
+      
+      echo "✅ Commit processed successfully"
+  allow_failure: false
+  
+
+# # ============================================================
+# # JIRA TICKET CLOSURE (Solo en merge a main)
+# # ============================================================
+# close-jira-ticket:
+#   stage: deploy
+#   image: python:3.11-slim
+#   tags:
+#     - ubuntu-ci-runner-jsg
+#   variables:
+#     JIRA_URL: "https://redlook.atlassian.net"
+#     JIRA_USER: "gitlab-bot"
+#   rules:
+#     # Solo ejecutar en merge a main
+#     - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "main"'
+#       when: always
+#   before_script:
+#     - apt-get update && apt-get install -y git curl jq
+#     - pip install requests python-gitlab
+#     # Descargar script de cierre de tickets
+#     - >-
+#       curl -o jira-ticket-closer.py
+#       "https://gitlab.sensia-solutions.com/devops/module-pipelines/-/raw/main/scripts/jira-ticket-closer.py"
+#     - chmod +x jira-ticket-closer.py
+#   script:
+#     - echo "🔄 Procesando cierre de ticket JIRA (merge a main)..."
+#     - python jira-ticket-closer.py
+#   allow_failure: true  # No detener el pipeline si falla el cierre

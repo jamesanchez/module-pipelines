@@ -1,0 +1,5 @@
+#!/bin/bash
+echo "📥 Loading Docker images..."
+docker load -i images/backend-${VERSION_SHORT}.tar
+docker load -i images/frontend-${VERSION_SHORT}.tar
+echo "✅ Images loaded successfully"

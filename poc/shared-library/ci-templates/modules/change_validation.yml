@@ -1,0 +1,54 @@
+# Change Validation Module
+# Módulo para validar cambios en el código
+
+variables:
+  VALIDATION_ENABLED: "true"
+  SKIP_VALIDATION: "false"
+
+# Configuración para runners Linux
+.linux_runner:
+  tags:
+    - ubuntu-ci-runner-jsg
+
+.change_validation_template:
+  extends: .linux_runner
+  stage: validate
+  image: alpine:latest
+  before_script:
+    - |
+      function validate_change() {
+        echo " Validating change: $1"
+        if [ "$SKIP_VALIDATION" = "true" ]; then
+          echo " Validation skipped"
+          return 0
+        fi
+
+        # Simulación de validación
+        sleep 2
+        echo " Change $1 validated successfully"
+        return 0
+      }
+
+      function check_file_changes() {
+        echo " Checking file changes in: $1"
+        echo " Found $(find $1 -type f | wc -l) files to validate"
+        return 0
+      }
+  script:
+    - validate_change "$CHANGE_DESCRIPTION"
+    - check_file_changes "$PROJECT_PATH"
+  rules:
+    - if: $VALIDATION_ENABLED == "true"
+  allow_failure: false
+
+validate_code_changes:
+  extends: .change_validation_template
+  variables:
+    CHANGE_DESCRIPTION: "Code changes validation"
+    PROJECT_PATH: "src/"
+
+validate_config_changes:
+  extends: .change_validation_template
+  variables:
+    CHANGE_DESCRIPTION: "Configuration changes validation"
+    PROJECT_PATH: "config/"

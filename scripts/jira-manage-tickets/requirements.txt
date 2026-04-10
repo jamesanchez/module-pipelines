@@ -1,0 +1,2 @@
+# Jira Management Scripts - Dependencies
+requests==2.32.5
