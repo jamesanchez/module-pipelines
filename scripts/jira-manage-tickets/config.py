@@ -2,10 +2,16 @@
 # Este archivo contiene la configuración para los scripts de Jira
 # Copiar o ajustar según sea necesario para cada entorno
 
+import os
+from dotenv import load_dotenv
+
+# Cargar variables de entorno desde archivo .env
+load_dotenv()
+
 # Jira Configuration
-JIRA_TOKEN=""
-JIRA_DOMAIN="redlook.atlassian.net"
-JIRA_EMAIL="jsanchez@sensia-solutions.com"
+JIRA_TOKEN = os.getenv("JIRA_TOKEN", "")
+JIRA_DOMAIN = os.getenv("JIRA_DOMAIN", "redlook.atlassian.net")
+JIRA_EMAIL = os.getenv("JIRA_EMAIL", "jsanchez@sensia-solutions.com")
 
 # Valid active statuses for pipeline execution
 ACTIVE_STATUSES=[
@@ -44,4 +50,4 @@ PROJECT_KEYS=[
 TEST_EPIC="RLKB-5399"
 
 # User account ID (for assigning tickets)
-USER_ACCOUNT_ID="712020:27dc25b1-e15a-428e-9860-74138abe1640"
+USER_ACCOUNT_ID = os.getenv("USER_ACCOUNT_ID", "712020:27dc25b1-e15a-428e-9860-74138abe1640")

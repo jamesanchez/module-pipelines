@@ -81,10 +81,36 @@ Script para ver las transiciones disponibles de un ticket.
 python get_transitions.py RLKB-1234
 ```
 
-## 🔧 **Configuración**
+## **Configuración con Variables de Entorno**
 
-### **Variables de Entorno**
-Los scripts leen la configuración directamente desde el código:
+### **Archivo .env (Recomendado)**
+Para mayor seguridad, los scripts ahora usan variables de entorno desde un archivo `.env`:
+
+1. **Crear archivo `.env`:**
+```bash
+# Copiar el template
+cp .env.example .env
+
+# Editar con tus credenciales
+JIRA_TOKEN=ATATT3xFfGF0x2Szg18W62vCyvq8BuIrZlZbOrFb_YOUR_TOKEN
+JIRA_DOMAIN=redlook.atlassian.net
+JIRA_EMAIL=jsanchez@sensia-solutions.com
+USER_ACCOUNT_ID=712020:27dc25b1-e15a-428e-9860-74138abe1640
+```
+
+2. **Instalar dependencias:**
+```bash
+pip install -r requirements.txt
+```
+
+### **Variables de Entorno Disponibles**
+- `JIRA_TOKEN`: Token de API de Atlassian
+- `JIRA_DOMAIN`: Dominio de Jira (redlook.atlassian.net)
+- `JIRA_EMAIL`: Email del usuario
+- `USER_ACCOUNT_ID`: ID de cuenta para asignación de tickets
+
+### **Configuración Legacy (Código Directo)**
+Los scripts también funcionan con configuración directa en el código (no recomendado para producción):
 
 ```python
 JIRA_TOKEN = "tu_token_de_api"
@@ -92,12 +118,7 @@ JIRA_DOMAIN = "redlook.atlassian.net"
 JIRA_EMAIL = "tu.email@sensia-solutions.com"
 ```
 
-### **Dependencias**
-```bash
-pip install requests
-```
-
-## 📋 **Workflow de Estados**
+## **Workflow de Estados**
 
 ### **Comportamiento Automático**
 ```

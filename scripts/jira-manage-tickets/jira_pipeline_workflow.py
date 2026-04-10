@@ -10,11 +10,15 @@ import sys
 import re
 import os
 from datetime import datetime
+from dotenv import load_dotenv
+
+# Cargar variables de entorno desde archivo .env
+load_dotenv()
 
 # Jira configuration
-JIRA_TOKEN = ""
-JIRA_DOMAIN = "redlook.atlassian.net"
-JIRA_EMAIL = "jsanchez@sensia-solutions.com"
+JIRA_TOKEN = os.getenv("JIRA_TOKEN", "")
+JIRA_DOMAIN = os.getenv("JIRA_DOMAIN", "redlook.atlassian.net")
+JIRA_EMAIL = os.getenv("JIRA_EMAIL", "jsanchez@sensia-solutions.com")
 
 # Valid active statuses for pipeline execution
 ACTIVE_STATUSES = [

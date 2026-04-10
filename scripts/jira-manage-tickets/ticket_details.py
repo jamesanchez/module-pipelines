@@ -7,12 +7,17 @@ Get detailed information about a specific Jira ticket
 import requests
 import json
 import sys
+import os
 from datetime import datetime
+from dotenv import load_dotenv
+
+# Cargar variables de entorno desde archivo .env
+load_dotenv()
 
 # Jira configuration
-JIRA_TOKEN = ""
-JIRA_DOMAIN = "redlook.atlassian.net"
-JIRA_EMAIL = "jsanchez@sensia-solutions.com"
+JIRA_TOKEN = os.getenv("JIRA_TOKEN", "")
+JIRA_DOMAIN = os.getenv("JIRA_DOMAIN", "redlook.atlassian.net")
+JIRA_EMAIL = os.getenv("JIRA_EMAIL", "jsanchez@sensia-solutions.com")
 
 def get_ticket_details(ticket_key):
     """Get detailed information about a specific ticket"""
